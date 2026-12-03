@@ -152,6 +152,8 @@ button.ghost { background: transparent; font-size: 14px; padding: 6px 10px; }
 
 .explain { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 12px; }
 .explain .ex { background: #fff; border: 1px solid #e2d6c6; border-radius: 12px; padding: 10px 12px; }
+.explain .ex.read { border-color: #1f7a3a; box-shadow: 0 0 0 1px #1f7a3a; }   /* 解説を読んだ（#41 の返事） */
+.explain .readBtn { margin-left: 6px; }
 .explain .line { margin: 6px 0; line-height: 1.6; animation: slideIn .45s ease-out both; }
 .explain .exq { font-weight: 700; }
 .explain .mine { color: #b3261e; }
