@@ -12,11 +12,13 @@
 <title>うんこラン</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe6ff; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
-  canvas { display: block; width: 100vw; height: 100vh; }
+  canvas { display: block; position: fixed; left: 0; top: 0; width: 100%; height: 100%; }
+  #err { position: fixed; left: 8px; right: 8px; bottom: 8px; padding: 8px 10px; border-radius: 8px; background: #fdecea; color: #8a1c12; font: 13px/1.5 system-ui, sans-serif; white-space: pre-wrap; display: none; }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
+<div id="err"></div>
 <script>
 (function () {
   "use strict";
@@ -218,25 +220,34 @@
   function reset() { st = "title"; px = 0; py = GROUND; vy = 0; t = 0; flushT = 0; passed = 0; stepT = 0; }
   reset();
 
-  function go() { reset(); st = "run"; sfxStart(); bgmStart(); }
+  function go() { reset(); st = "run"; try { sfxStart(); bgmStart(); } catch (err) { showErr(err); } }
   function tap(e) {
     var now = performance.now();
     if (now - lastTap < 80) return;
     lastTap = now;
-    unlock();
+    try { unlock(); } catch (err) { showErr(err); }
     if (onSoundButton(e)) { toggleMute(); return; }
     if (st === "title") { go(); return; }
     if (st === "run") { if (py >= GROUND) { vy = -JUMP; sfxJump(); } return; }
     if ((st === "crash" || st === "clear") && now - endAt > 500) go();
   }
-  window.addEventListener("pointerdown", function (e) { e.preventDefault(); tap(e); });
-  window.addEventListener("pointerup", unlock);
-  window.addEventListener("touchend", unlock);
-  window.addEventListener("keydown", function (e) {
+  // 音の部品で何か起きても、遊ぶ動き（タップ・こま）は止めない（#38 の返事「iPhone で動かない」）
+  function safe(fn) { return function (e) { try { fn(e); } catch (err) { showErr(err); } }; }
+  function showErr(err) {
+    var box = document.getElementById("err");
+    if (box) { box.textContent = "うまく動かない所がありました: " + ((err && err.message) || err); box.style.display = "block"; }
+  }
+  var unlockSafe = safe(function () { unlock(); });
+  // iPhone では touchstart も受ける（pointerdown と両方来ても、tap の中で 80 ミリ秒以内の 2 回目は数えない）
+  window.addEventListener("touchstart", function (e) { if (e.cancelable) e.preventDefault(); safe(tap)(e.touches && e.touches[0]); }, { passive: false });
+  window.addEventListener("pointerdown", function (e) { e.preventDefault(); safe(tap)(e); });
+  window.addEventListener("pointerup", unlockSafe);
+  window.addEventListener("touchend", unlockSafe);
+  window.addEventListener("keydown", safe(function (e) {
     unlock();
     if (e.code === "Space" || e.key === " ") { e.preventDefault(); tap(); }
     else if (e.key === "m" || e.key === "M") toggleMute();
-  });
+  }));
 
   function hit() {
     for (var i = 0; i < OBST.length; i++) {
@@ -389,12 +400,16 @@
   function frame(now) {
     var dt = Math.min(1 / 30, (now - last) / 1000);
     last = now;
-    var s = viewSize();
-    if (s.w !== cv.width || s.h !== cv.height) resize();
-    step(Math.max(0, dt));
-    bgmTick();
-    draw();
-    requestAnimationFrame(frame);
+    try {
+      var s = viewSize();
+      if (s.w !== cv.width || s.h !== cv.height) resize();
+      step(Math.max(0, dt));
+      try { bgmTick(); } catch (err) { bgmOn = false; showErr(err); }
+      draw();
+    } catch (err) {
+      showErr(err);
+    }
+    requestAnimationFrame(frame);   // 何か起きても、次のこまは続ける
   }
   requestAnimationFrame(frame);
 })();

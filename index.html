@@ -52,8 +52,8 @@
       <p class="note" id="lockUntilText"></p>
       <button type="button" id="quizStart" class="big" title="10 問テストで早く解く">🎓 10 問テスト</button>
       <!-- 決まりは絵の式で（#47）: 1 問当たる → ロックの長さの 1/10 だけ短く、10 問とも → すぐ解除。点の数字を AI に送ることは設定の注意書きに -->
-      <p class="lockRule" title="当たった 1 問ごとに、ロックの長さの 1/10 だけ早く明けます。10 問とも正解なら、すぐ解除。">
-        <span>✅ → ⏱ −<b id="lockPerQ"></b></span><span>✅×10 → 🔓</span>
+      <p class="lockRule" title="当たった 1 問ごとに、ロックの長さの 1/10 だけ早く明けます。縮むのは、まちがえた問題の解説を全部読んで「✅」を押してから（#41 の返事）。10 問とも正解なら、すぐ解除。">
+        <span>✅ → ⏱ −<b id="lockPerQ"></b></span><span>❌ → 📖 → ⏱</span><span>✅×10 → 🔓</span>
       </p>
       <p class="quizPast" id="quizPast"></p>
     </div>

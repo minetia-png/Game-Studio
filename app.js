@@ -120,16 +120,26 @@
   // ゲームが動き出したかを確かめる（#38 の返事「うんこゲームが動かない」）。ゲームの頭にインラインの小さな script を足し、
   // 親へ知らせさせる。3 秒たっても来なければ、配ったサイトの CSP がインラインの script を止めている見込みとして知らせる。
   // 足すのは出すときだけで、版の HTML（履歴・AI へ送る中身）は変えない。
-  const READY_JS = "<script>try{parent.postMessage({clGameReady:1},\"*\")}catch(e){}<\/script>";
+  // あわせて、ゲームの中で起きたエラー（読めない書き方・動かない関数）の文を親へ送らせ、ゲームの上に出す
+  // （#38 の返事「iPhone ではまだ動かない」: 端末だけで起きる原因を、画面の文から突き止めるため）。
+  const READY_JS = "<script>try{parent.postMessage({clGameReady:1},\"*\");" +
+    "window.addEventListener(\"error\",function(e){try{parent.postMessage({clGameError:String(e.message||\"エラー\")+(e.lineno?\"（\"+e.lineno+\" 行）\":\"\")},\"*\")}catch(x){}});" +
+    "}catch(e){}<\/script>";
+  const WARN_CSP = $("stageWarn").textContent;
   let readyTimer = 0;
   function withReady(html) {
     const m = /<head[^>]*>/i.exec(html);
     return m ? html.slice(0, m.index + m[0].length) + READY_JS + html.slice(m.index + m[0].length) : READY_JS + html;
   }
   window.addEventListener("message", (e) => {
-    if (e.source === $("stage").contentWindow && e.data && e.data.clGameReady) {
+    if (e.source !== $("stage").contentWindow || !e.data) return;
+    if (e.data.clGameReady) {
       clearTimeout(readyTimer);
       $("stageWarn").hidden = true;
+    }
+    if (typeof e.data.clGameError === "string" && shownTab === "play") {
+      $("stageWarn").textContent = "ゲームの中でエラー: " + e.data.clGameError.slice(0, 300);
+      $("stageWarn").hidden = false;
     }
   });
   function startGame() {
@@ -139,7 +149,11 @@
     $("playing").title = modelText(v);
     clearTimeout(readyTimer);
     $("stageWarn").hidden = true;
-    readyTimer = setTimeout(() => { if (shownTab === "play") $("stageWarn").hidden = false; }, 3000);
+    readyTimer = setTimeout(() => {
+      if (shownTab !== "play") return;
+      $("stageWarn").textContent = WARN_CSP;
+      $("stageWarn").hidden = false;
+    }, 3000);
     $("stage").srcdoc = withReady(v.html);
     setTimeout(() => { try { $("stage").focus(); } catch (e) { /* 何もしない */ } }, 50);
   }
@@ -487,15 +501,18 @@
       if (!this.ok()) return null;
       return speechSynthesis.getVoices().find((v) => /^ja/i.test(v.lang) && v.localService) || null;
     },
+    gen: 0,   // 止めるたびに増やす。止めたあとに届く終わりの知らせ（ブラウザによっては cancel でも end が来る）を見分ける
     stop() {
+      this.gen++;
       if (this.ok()) speechSynthesis.cancel();
       for (const x of document.querySelectorAll(".speaking")) x.classList.remove("speaking");
     },
-    /** parts: [{ text, pitch, rate, el }]。el は読んでいる間だけ印を付ける。声が無ければ false。 */
+    /** parts: [{ text, pitch, rate, el, after }]。el は読んでいる間だけ印を付ける。after は最後まで読めたら呼ぶ。声が無ければ false。 */
     say(parts) {
       this.stop();
       const v = this.pick();
       if (!v) return false;
+      const gen = this.gen;
       for (const p of parts) {
         const u = new SpeechSynthesisUtterance(p.text);
         u.voice = v;
@@ -504,8 +521,13 @@
         u.rate = p.rate || 1.05;
         if (p.el) {
           u.onstart = () => p.el.classList.add("speaking");
-          u.onend = u.onerror = () => p.el.classList.remove("speaking");
+          u.onerror = () => p.el.classList.remove("speaking");
         }
+        // 最後まで読めたときだけ after を呼ぶ（止めた・失敗したときは呼ばない。解説を「読んだ」にする合図。#41）
+        u.onend = () => {
+          if (p.el) p.el.classList.remove("speaking");
+          if (p.after && gen === voice.gen) p.after();
+        };
         speechSynthesis.speak(u);
       }
       return true;
@@ -695,14 +717,11 @@
     const cur = quiz;
     const g = Q.grade(cur.qs, cur.answers);
     const now = Date.now();
-    const before = C.lockInfo(lockState, settings.limit, now);
-    const r = C.quizCut(lockState, g.score, g.total, now);
-    lockState = r.state;
+    // ロックを縮めるのは、まちがえた問題の解説を全部「読んだ」にしてから（#41 の返事、2026-12-03）。全問正解ならすぐ
+    const wasLocked = C.lockInfo(lockState, settings.limit, now).locked;
+    const waitRead = wasLocked && g.score > 0 && g.wrong.length > 0;
     quizState = Q.record(quizState, cur.qs, g.score, new Date(now).toISOString(), cur.answers);
-    try {
-      await kvPut("lock", lockState);
-      await kvPut("quiz", quizState);
-    } catch (e) { /* 保存できなくても、開いている間は覚えている */ }
+    try { await kvPut("quiz", quizState); } catch (e) { /* 保存できなくても、開いている間は覚えている */ }
 
     $("quizAsk").hidden = true;
     $("quizAsk").textContent = "";
@@ -731,35 +750,64 @@
     else if (g.score >= Q.TARGET) { sfx.good(); $("scoreMsg").textContent = "よくできました！"; }
     else { sfx.bad(); $("scoreMsg").textContent = g.score >= 5 ? "おしい！ 解説を読んで、もう一回いこう。" : "むずかしかったね。次は少しやさしくなります。"; }
     // 字を減らした（#47）: 次のむずかしさは ★ の数。言葉は title
-    $("levelText").textContent = (r.wasLocked ? "" : "🔓 ") + "次 " + stars(quizState.rating);
-    $("levelText").title = (r.wasLocked ? "" : "ロックはもう明けていました。") +
+    $("levelText").textContent = (wasLocked ? "" : "🔓 ") + "次 " + stars(quizState.rating);
+    $("levelText").title = (wasLocked ? "" : "ロックはもう明けていました。") +
       "次のむずかしさ: " + Q.levelLabel(quizState.rating) + "（だいたい " + Q.TARGET + " 点になるように合わせます）";
 
-    if (r.wasLocked) {
+    if (waitRead) {
+      // まだ縮めない。縮む分を「📖 → −MM:SS」で見せ、解説を全部読んだら applyCut で縮める
       await sleep(450);
       if (quiz !== cur) return;
+      const info = C.lockInfo(lockState, settings.limit, Date.now());
       $("cutRow").hidden = false;
       $("quizRingIcon").textContent = "🔒";
-      setRing("quizRing", before.totalMs ? before.remainMs / before.totalMs : 0, true);
-      const cutText = $("cutText");
-      cutText.textContent = g.score ? "ロック −" + C.clock(r.cutMs) : "ロックは そのまま";
-      cutText.classList.remove("float");
-      void cutText.offsetWidth;
-      cutText.classList.add("float");
-      await sleep(60);
-      if (g.score) sfx.cut();
-      const after = C.lockInfo(lockState, settings.limit, Date.now());
-      setRing("quizRing", after.locked && after.totalMs ? after.remainMs / after.totalMs : 0);
-      $("cutLeft").textContent = after.locked ? "⏳ " + C.clock(after.remainMs) + "（🔓 " + hhmm(lockState.lockUntil) + "）" : "🔓！";
-      if (r.unlocked) {
-        await sleep(1000);
+      setRing("quizRing", info.totalMs ? info.remainMs / info.totalMs : 0, true);
+      $("cutText").textContent = "📖 → −" + C.clock(Math.round(info.totalMs * g.score / g.total));
+      $("cutText").title = "まちがえた問題の解説を全部読んで「✅」を押すと、ロックがこれだけ縮みます";
+      $("cutLeft").textContent = "📖 0 / " + g.wrong.length;
+      renderExplain(g.wrong, (k) => {
         if (quiz !== cur) return;
-        $("quizRingIcon").textContent = "🔓";
-        showFx("unlock", g.score === g.total ? "完全解除！" : "ロック解除！", "🪄 OK");
-      }
+        $("cutLeft").textContent = "📖 " + k + " / " + g.wrong.length;
+        if (k === g.wrong.length) applyCut(cur, g).catch(() => {});
+      });
+      return;
     }
-    $("quizAgain").hidden = !C.lockInfo(lockState, settings.limit, Date.now()).locked;
+    if (wasLocked) await applyCut(cur, g);
+    else $("quizAgain").hidden = true;
     renderExplain(g.wrong);
+  }
+
+  // ロックを点の分だけ縮め、輪が縮む演出と音。明けたら錠が開く演出
+  async function applyCut(cur, g) {
+    const now = Date.now();
+    const before = C.lockInfo(lockState, settings.limit, now);
+    const r = C.quizCut(lockState, g.score, g.total, now);
+    lockState = r.state;
+    try { await kvPut("lock", lockState); } catch (e) { /* 開いている間は覚えている */ }
+    if (!r.wasLocked) return;   // 読んでいる間に時間で明けていた
+    await sleep(300);
+    if (quiz !== cur) return;
+    $("cutRow").hidden = false;
+    $("quizRingIcon").textContent = "🔒";
+    setRing("quizRing", before.totalMs ? before.remainMs / before.totalMs : 0, true);
+    const cutText = $("cutText");
+    cutText.textContent = g.score ? "ロック −" + C.clock(r.cutMs) : "ロックは そのまま";
+    cutText.title = "";
+    cutText.classList.remove("float");
+    void cutText.offsetWidth;
+    cutText.classList.add("float");
+    await sleep(60);
+    if (g.score) sfx.cut();
+    const after = C.lockInfo(lockState, settings.limit, Date.now());
+    setRing("quizRing", after.locked && after.totalMs ? after.remainMs / after.totalMs : 0);
+    $("cutLeft").textContent = after.locked ? "⏳ " + C.clock(after.remainMs) + "（🔓 " + hhmm(lockState.lockUntil) + "）" : "🔓！";
+    $("quizAgain").hidden = !after.locked;
+    if (r.unlocked) {
+      await sleep(1000);
+      if (quiz !== cur) return;
+      $("quizRingIcon").textContent = "🔓";
+      showFx("unlock", g.score === g.total ? "完全解除！" : "ロック解除！", "🪄 OK");
+    }
   }
 
   // ---- AI の見立て（Issue #41 の返事、案 A。2026-12-03） ----
@@ -789,8 +837,11 @@
   }
 
   // まちがえた問題の解説: 問題 → あなたの答え → 正解 → ボケ → ツッコミ の順に出し、読み上げもできる
-  function renderExplain(wrong) {
+  // onRead を渡すと、各カードに「✅」（読んだ）を付け、押した数を onRead(数) で知らせる（ロックを縮める合図。#41 の返事）。
+  // 「✅」は、そのカードの行が出そろってから押せる。そのカードの読み上げを最後まで聞いても「読んだ」になる。
+  function renderExplain(wrong, onRead) {
     const ol = $("explainList");
+    let readCount = 0;
     ol.textContent = "";
     explainParts = [];
     if (!wrong.length) return;
@@ -825,6 +876,27 @@
       b.style.animationDelay = (base + 3).toFixed(2) + "s";
       b.addEventListener("click", () => sayOrTell(parts, $("voiceMsg")));
       li.appendChild(b);
+      if (onRead) {
+        const ok = el("button", "ghost line readBtn", "✅");
+        ok.type = "button";
+        ok.title = "読んだ";
+        ok.setAttribute("aria-label", "この解説を読んだ");
+        ok.disabled = true;   // 行が出そろうまで押せない
+        ok.style.animationDelay = (base + 3).toFixed(2) + "s";
+        setTimeout(() => { ok.disabled = false; }, Math.round((base + 3) * 1000));
+        const markRead = () => {
+          if (li.classList.contains("read")) return;
+          li.classList.add("read");
+          ok.disabled = true;
+          ok.textContent = "✅ 👍";
+          sfx.tap();
+          readCount++;
+          onRead(readCount);
+        };
+        ok.addEventListener("click", markRead);
+        parts[parts.length - 1].after = markRead;   // 読み上げを最後まで聞いたら「読んだ」
+        li.appendChild(ok);
+      }
       ol.appendChild(li);
     });
   }
