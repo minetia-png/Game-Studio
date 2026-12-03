@@ -31,17 +31,13 @@
       <span id="playing"></span>
       <button type="button" id="restart">↻ 最初から</button>
     </div>
+    <p id="stageWarn" class="error stageWarn" role="alert" hidden>ゲームが動き出しません。このページを配ったサイトの決まり（CSP）が、ゲームの中の script を止めている見込みです。GitHub Pages か手元のサーバー（python3 -m http.server）で開くと動きます。</p>
     <iframe id="stage" title="ゲーム" sandbox="allow-scripts"></iframe>
   </section>
 
   <!-- ゲーム変更: AI に作り変えを頼む・遊ぶ版を切り替える -->
+  <!-- 並び（Issue #44 の返事）: 指示と「AI に送る」・作り変えられる回数 → 誰に頼む → 作り方 → 遊ぶ版を切り替える → 予算 -->
   <section id="changeView" class="view page" data-screen="studio.change" hidden>
-    <h2>遊ぶ版を切り替える</h2>
-    <div class="row">
-      <select id="pick" aria-label="遊ぶ版"></select>
-      <button type="button" id="usePick">この版で遊ぶ</button>
-    </div>
-
     <!-- ロックの欄（Issue #41）: 作り変えの回数が上限に着いたら、明けるまでの残りと 10 問テストの入口 -->
     <div id="lockPanel" class="lock" hidden>
       <div class="ringWrap">
@@ -60,28 +56,17 @@
       <p class="note" id="quizPast"></p>
     </div>
 
-    <h2>AI に作り変えを頼む</h2>
-    <!-- 予算の欄（Issue #45）: 使った金額の概算と残り。上限に着いたら送れない -->
-    <div id="budgetPanel" class="budget" data-screen="studio.budget">
-      <div class="budgetNums">
-        <span>使った予算 <b id="budgetUsed"></b></span>
-        <span>残り予算 <b id="budgetLeft"></b></span>
-      </div>
-      <div class="budgetTrack" aria-hidden="true"><div class="budgetBar" id="budgetBar"></div></div>
-      <p class="note">上限 <span id="budgetCap"></span>・数えた回数 <span id="budgetCalls"></span>。AI の返事に付く使ったトークン数から、この端末で数えた概算です（本当の請求は Anthropic の Console で見てください）。</p>
-      <p class="error" id="budgetOver" hidden>予算の上限に着いたので、AI に送るのを止めています。上限は「⚙ 設定」で変えられます。</p>
-    </div>
-    <p class="note" id="leftCount"></p>
     <form id="askForm">
-      <fieldset>
-        <legend>作り方</legend>
-        <label><input type="radio" name="mode" value="change" checked> 今遊んでいる版を作り変える（<span id="baseName"></span>）</label>
-        <label><input type="radio" name="mode" value="new"> 新しいゲームを作る（今のゲームを元にしない）</label>
-      </fieldset>
       <label class="field">指示
-        <textarea id="instruction" rows="5" maxlength="4000" placeholder="例: 障害物にカラスを足して、空を飛んでくるようにして"></textarea>
+        <textarea id="instruction" rows="4" maxlength="4000" placeholder="例: 障害物にカラスを足して、空を飛んでくるようにして（🎤 キーボードのマイクで声でも入れられます）"></textarea>
       </label>
-      <p class="note">🎤 声で入れるときは、スマホのキーボードのマイクのボタン（音声入力）を押して話してください。</p>
+      <div class="row sendRow">
+        <button type="submit" id="send">AI に送る</button>
+        <!-- 作り変えられる回数: アイコンと数だけ。くわしくは title に -->
+        <span class="chip" id="leftCount"><span class="chipIcon" aria-hidden="true">🔨</span><span id="leftDots" class="leftDots" aria-hidden="true"></span><span>あと <b id="leftNum"></b> 回</span></span>
+      </div>
+      <p class="note" id="status" aria-live="polite"></p>
+      <p class="error" id="askError" role="alert"></p>
 
       <!-- 頼む相手（Issue #44）: Claude の 3 つのモデルを人にしたキャラから選ぶ。押すとすぐ端末に保存する -->
       <p class="field">誰に頼む？</p>
@@ -139,13 +124,29 @@
         </label>
         <p class="error" id="modelError" role="alert"></p>
       </details>
-      <div class="row">
-        <button type="submit" id="send">AI に送る</button>
-      </div>
-      <p class="note" id="status" aria-live="polite"></p>
-      <p class="error" id="askError" role="alert"></p>
+      <fieldset>
+        <legend>作り方</legend>
+        <label><input type="radio" name="mode" value="change" checked> 今遊んでいる版を作り変える（<span id="baseName"></span>）</label>
+        <label><input type="radio" name="mode" value="new"> 新しいゲームを作る（今のゲームを元にしない）</label>
+      </fieldset>
     </form>
-    <p class="note">送ると、元のゲームの HTML（新しく作るときは送らない）と指示の文が、この端末から Anthropic の API へ直接送られます。払いは設定の API キーに付きます。できたゲームは新しい版として残り、前の版は消えません。</p>
+
+    <h2>遊ぶ版を切り替える</h2>
+    <div class="row">
+      <select id="pick" aria-label="遊ぶ版"></select>
+      <button type="button" id="usePick">この版で遊ぶ</button>
+    </div>
+
+    <!-- 予算の欄（Issue #45。#44 の返事でアイコンと数だけにした）: 残りと上限、棒。くわしくは title に -->
+    <div id="budgetPanel" class="budget" data-screen="studio.budget">
+      <span class="budgetIcon" aria-hidden="true">💰</span>
+      <div class="budgetMain">
+        <div class="budgetNums"><span>残り <b id="budgetLeft"></b></span><span class="budgetCap">/ <span id="budgetCap"></span></span></div>
+        <div class="budgetTrack" aria-hidden="true"><div class="budgetBar" id="budgetBar"></div></div>
+        <p class="error" id="budgetOver" hidden>予算切れ（⚙ 設定で上限を変える）</p>
+      </div>
+    </div>
+    <p class="note">送ると、元のゲームの HTML（新しく作るときは送らない）と指示の文が、この端末から Anthropic の API へ直接送られます。払いは設定の API キーに付きます。できたゲームは新しい版として残り、前の版は消えません。💰 の予算は、AI の返事に付く使ったトークン数からこの端末で数えた概算です（本当の請求は Anthropic の Console で見てください）。</p>
   </section>
 
   <!-- 10 問テスト（Issue #41）: ロック中に 1 問ずつ出し、最後に採点・ロックを縮める・まちがえた問題の解説 -->
@@ -197,20 +198,6 @@
         <input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
       </label>
       <p class="note" id="keyHint"></p>
-      <p class="note">モデル（頼む相手）は「✎ ゲーム変更」で選びます。</p>
-      <div class="row two">
-        <label class="field">何回作り変えたらロック
-          <input id="limit" type="number" min="1" max="100" step="1" inputmode="numeric">
-        </label>
-        <label class="field">ロックの長さ（分）
-          <input id="lockMin" type="number" min="1" max="1440" step="1" inputmode="numeric">
-        </label>
-      </div>
-      <p class="note" id="limitHint"></p>
-      <label class="field">予算の上限（ドル。既定は 50）
-        <input id="budget" type="number" min="1" max="10000" step="any" inputmode="decimal">
-      </label>
-      <p class="note" id="budgetHint"></p>
       <div class="row">
         <button type="submit">保存する</button>
         <button type="button" id="forgetKey" class="danger">API キーを消す</button>
@@ -218,17 +205,12 @@
       <p class="note" id="settingsMsg" aria-live="polite"></p>
       <p class="error" id="settingsError" role="alert"></p>
     </form>
-    <p class="note">API キーは、この端末のこのブラウザの置き場（IndexedDB）にだけ置き、Anthropic の API へこの端末から直接送るときにだけ使います。ほかへは送りません（このページは、通信先を Anthropic の API だけに絞っています）。月額のプラン（サブスク）では使えません（API は使った分の払いです）。人と共有する端末では使わないでください。</p>
+    <p class="note">キーはこの端末にだけ置き、Anthropic へ送るときだけ使います。</p>
 
-    <h2>壊れたとき</h2>
-    <div class="row">
-      <button type="button" id="resetPlay">遊ぶ版を土台（版 0）に戻す</button>
-    </div>
-    <p class="note">作ったゲームが動かないときに。履歴とキーは残ります。</p>
+    <h2>初期化</h2>
     <div class="row">
       <button type="button" id="resetAll" class="danger">全部消して初期化する</button>
     </div>
-    <p class="note">API キー・モデル・作ったゲームの履歴を、この端末から全部消して、はじめの状態に戻します。元に戻せません。使った予算の概算は消しません（上限が効かなくならないように）。</p>
   </section>
 
   <!-- ロックする・解けるときの演出（Issue #41）。タップで閉じる -->
