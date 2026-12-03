@@ -33,7 +33,161 @@
   ];
   var SIZE = { rock: { w: 36, h: 26 }, cone: { w: 26, h: 42 } };
   var W = 640, scale = 1;
-  var st, px, py, vy, t, flushT, lastTap = 0, endAt = 0;
+  var st, px, py, vy, t, flushT, lastTap = 0, endAt = 0, passed = 0, stepT = 0;
+
+  // ---- 音（Web Audio でその場で作る。音のファイルは使わない。#38 の返事「音を豪華に」） ----
+  // スマホは、タップを離したとき（pointerup・touchend）でないと音を出せないので、そこで鳴らし始める。
+  // iPhone は、消音のスイッチが入っていると鳴らない。右上の 🔊 か M のキーで消す・戻す。
+  var AC = null, master = null, noiseBuf = null, muted = false, VOL = 0.55;
+  var bgmOn = false, bgmStep = 0, bgmNext = 0, BEAT = 60 / 150 / 2;   // 150 BPM の 8 分音符
+  function unlock() {
+    if (!AC) {
+      var Ctor = window.AudioContext || window.webkitAudioContext;
+      if (!Ctor) return;
+      try { AC = new Ctor(); } catch (e) { AC = null; return; }
+      var comp = AC.createDynamicsCompressor();
+      master = AC.createGain(); master.gain.value = muted ? 0 : VOL;
+      master.connect(comp); comp.connect(AC.destination);
+      noiseBuf = AC.createBuffer(1, AC.sampleRate, AC.sampleRate);
+      var d = noiseBuf.getChannelData(0);
+      for (var i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    if (AC.state === "suspended" && AC.resume) AC.resume();
+  }
+  function ready() { return AC && AC.state === "running" && !muted; }
+  function env(t0, dur, vol, attack) {
+    var gn = AC.createGain();
+    gn.gain.setValueAtTime(0.0001, t0);
+    gn.gain.exponentialRampToValueAtTime(vol, t0 + (attack || 0.008));
+    gn.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    gn.connect(master);
+    return gn;
+  }
+  function tone(type, f0, f1, t0, dur, vol, attack) {
+    var o = AC.createOscillator();
+    o.type = type;
+    o.frequency.setValueAtTime(f0, t0);
+    if (f1) o.frequency.exponentialRampToValueAtTime(f1, t0 + dur);
+    o.connect(env(t0, dur, vol, attack));
+    o.start(t0); o.stop(t0 + dur + 0.05);
+    return o;
+  }
+  function noise(ftype, f0, f1, q, t0, dur, vol, attack) {
+    var s = AC.createBufferSource();
+    s.buffer = noiseBuf; s.loop = true;
+    var f = AC.createBiquadFilter();
+    f.type = ftype; f.Q.value = q;
+    f.frequency.setValueAtTime(f0, t0);
+    if (f1) f.frequency.exponentialRampToValueAtTime(f1, t0 + dur);
+    s.connect(f); f.connect(env(t0, dur, vol, attack));
+    s.start(t0); s.stop(t0 + dur + 0.05);
+  }
+  function hz(m) { return 440 * Math.pow(2, (m - 69) / 12); }
+
+  function sfxStart() {
+    if (!ready()) return;
+    var t0 = AC.currentTime;
+    [60, 64, 67, 72].forEach(function (m, i) { tone("square", hz(m), 0, t0 + i * 0.07, 0.12, 0.12); });
+  }
+  function sfxJump() {
+    if (!ready()) return;
+    var t0 = AC.currentTime;
+    tone("square", 320, 960, t0, 0.16, 0.16);
+    tone("triangle", 640, 1900, t0, 0.14, 0.12);
+    noise("highpass", 3000, 0, 0.7, t0, 0.06, 0.05);
+  }
+  function sfxLand() {
+    if (!ready()) return;
+    var t0 = AC.currentTime;
+    noise("lowpass", 700, 200, 1, t0, 0.09, 0.22);
+    tone("sine", 140, 70, t0, 0.08, 0.18);
+  }
+  function sfxStep() {
+    if (!ready()) return;
+    var t0 = AC.currentTime;
+    tone("sine", 210, 120, t0, 0.05, 0.07);
+    noise("bandpass", 900, 0, 2, t0, 0.04, 0.04);
+  }
+  function sfxPass() {
+    if (!ready()) return;
+    var t0 = AC.currentTime;
+    tone("square", hz(83), 0, t0, 0.08, 0.1);
+    tone("square", hz(88), 0, t0 + 0.08, 0.22, 0.1);
+    tone("sine", hz(100), 0, t0 + 0.08, 0.22, 0.05);
+  }
+  function sfxCrash() {
+    if (!ready()) return;
+    var t0 = AC.currentTime;
+    noise("lowpass", 2400, 150, 0.8, t0, 0.35, 0.45, 0.003);
+    tone("sawtooth", 220, 40, t0, 0.5, 0.25);
+    var o = tone("sawtooth", 95, 70, t0 + 0.12, 0.55, 0.22, 0.02);   // ブッ（震える低い音）
+    var lfo = AC.createOscillator(), lg = AC.createGain();
+    lfo.frequency.value = 28; lg.gain.value = 30;
+    lfo.connect(lg); lg.connect(o.frequency); lfo.start(t0 + 0.12); lfo.stop(t0 + 0.7);
+    [67, 63, 60, 55].forEach(function (m, i) { tone("triangle", hz(m), 0, t0 + 0.55 + i * 0.16, 0.2, 0.14); });
+  }
+  function sfxFlush() {
+    if (!ready()) return;
+    var t0 = AC.currentTime;
+    tone("square", hz(72), hz(96), t0, 0.5, 0.08);                    // 飛び込む
+    noise("lowpass", 1800, 500, 1, t0 + 0.5, 0.25, 0.3, 0.005);       // ぽちゃん
+    tone("sine", 600, 180, t0 + 0.5, 0.2, 0.25);
+    noise("bandpass", 2600, 260, 0.6, t0 + 0.6, 1.9, 0.5, 0.15);     // ジャー
+    noise("lowpass", 400, 120, 1, t0 + 0.6, 1.9, 0.35, 0.3);          // 渦の低い音
+    for (var i = 0; i < 14; i++) {                                     // ごぼごぼ
+      var tb = t0 + 0.8 + i * 0.11 + Math.random() * 0.05;
+      var f = 260 + Math.random() * 420;
+      tone("sine", f, f * 1.8, tb, 0.07, 0.12);
+    }
+  }
+  function sfxFanfare() {
+    if (!ready()) return;
+    var t0 = AC.currentTime;
+    var line = [[72, 0.12], [72, 0.12], [72, 0.12], [76, 0.36], [74, 0.12], [76, 0.12], [79, 0.6]];
+    var at = t0;
+    line.forEach(function (n) {
+      tone("square", hz(n[0]), 0, at, n[1] + 0.05, 0.12);
+      tone("triangle", hz(n[0] - 12), 0, at, n[1] + 0.05, 0.12);
+      at += n[1];
+    });
+    [60, 64, 67, 72, 76].forEach(function (m) { tone("sawtooth", hz(m), 0, at, 1.2, 0.05, 0.03); });
+    tone("triangle", hz(48), 0, at, 1.2, 0.2, 0.02);
+    for (var i = 0; i < 6; i++) noise("highpass", 6000, 0, 0.5, at + i * 0.09, 0.08, 0.06);
+  }
+
+  // BGM: 4 小節 32 歩を繰り返す（メロディ・ベース・バスドラム・ハイハット）。0 は休み。
+  var MEL = [72, 0, 76, 79, 81, 79, 76, 0, 74, 0, 77, 81, 84, 81, 77, 0, 76, 0, 79, 84, 86, 84, 79, 76, 74, 76, 77, 79, 76, 74, 72, 0];
+  var ROOT = [48, 53, 52, 55];
+  function bgmStart() {
+    if (!AC) return;
+    bgmOn = true; bgmStep = 0; bgmNext = AC.currentTime + 0.25;
+  }
+  function bgmStop() { bgmOn = false; }
+  function bgmTick() {
+    if (!bgmOn || !AC || AC.state !== "running") return;
+    if (bgmNext < AC.currentTime - 0.1) bgmNext = AC.currentTime + 0.05;   // 眠っていた間の分は鳴らさない
+    while (bgmNext < AC.currentTime + 0.15) {
+      if (!muted) {
+        var s = bgmStep % 32, t0 = bgmNext, root = ROOT[Math.floor(s / 8)];
+        if (MEL[s]) { tone("square", hz(MEL[s]), 0, t0, BEAT * 0.9, 0.06); tone("triangle", hz(MEL[s] + 12), 0, t0, BEAT * 0.6, 0.025); }
+        if (s % 2 === 0) tone("triangle", hz(root + (s % 4 === 2 ? 12 : 0)), 0, t0, BEAT * 1.6, 0.16);
+        if (s % 4 === 0) tone("sine", 150, 40, t0, 0.14, 0.32, 0.002);
+        if (s % 2 === 1) noise("highpass", 7000, 0, 0.7, t0, 0.04, 0.05, 0.002);
+        if (s % 8 === 4) noise("bandpass", 1800, 0, 0.8, t0, 0.12, 0.12, 0.002);
+      }
+      bgmNext += BEAT;
+      bgmStep++;
+    }
+  }
+  function onSoundButton(e) {
+    if (!e || typeof e.clientX !== "number") return false;
+    var gx = e.clientX * (window.devicePixelRatio || 1) / scale, gy = e.clientY * (window.devicePixelRatio || 1) / scale;
+    return Math.abs(gx - (W - 30)) < 26 && Math.abs(gy - 34) < 26;
+  }
+  function toggleMute() {
+    muted = !muted;
+    if (master) master.gain.value = muted ? 0 : VOL;
+  }
 
   function resize() {
     var dpr = window.devicePixelRatio || 1;
@@ -45,19 +199,28 @@
   window.addEventListener("resize", resize);
   resize();
 
-  function reset() { st = "title"; px = 0; py = GROUND; vy = 0; t = 0; flushT = 0; }
+  function reset() { st = "title"; px = 0; py = GROUND; vy = 0; t = 0; flushT = 0; passed = 0; stepT = 0; }
   reset();
 
-  function tap() {
+  function go() { reset(); st = "run"; sfxStart(); bgmStart(); }
+  function tap(e) {
     var now = performance.now();
     if (now - lastTap < 80) return;
     lastTap = now;
-    if (st === "title") { st = "run"; return; }
-    if (st === "run") { if (py >= GROUND) vy = -JUMP; return; }
-    if ((st === "crash" || st === "clear") && now - endAt > 500) { reset(); st = "run"; }
+    unlock();
+    if (onSoundButton(e)) { toggleMute(); return; }
+    if (st === "title") { go(); return; }
+    if (st === "run") { if (py >= GROUND) { vy = -JUMP; sfxJump(); } return; }
+    if ((st === "crash" || st === "clear") && now - endAt > 500) go();
   }
-  window.addEventListener("pointerdown", function (e) { e.preventDefault(); tap(); });
-  window.addEventListener("keydown", function (e) { if (e.code === "Space" || e.key === " ") { e.preventDefault(); tap(); } });
+  window.addEventListener("pointerdown", function (e) { e.preventDefault(); tap(e); });
+  window.addEventListener("pointerup", unlock);
+  window.addEventListener("touchend", unlock);
+  window.addEventListener("keydown", function (e) {
+    unlock();
+    if (e.code === "Space" || e.key === " ") { e.preventDefault(); tap(); }
+    else if (e.key === "m" || e.key === "M") toggleMute();
+  });
 
   function hit() {
     for (var i = 0; i < OBST.length; i++) {
@@ -71,14 +234,18 @@
     if (st === "run") {
       t += dt;
       px += SPEED * dt;
+      var air = py < GROUND;
       vy += GRAV * dt;
       py += vy * dt;
-      if (py >= GROUND) { py = GROUND; vy = 0; }
-      if (hit()) { st = "crash"; endAt = performance.now(); }
-      else if (px >= GOAL - 40) { st = "flush"; flushT = 0; }
+      if (py >= GROUND) { py = GROUND; vy = 0; if (air) sfxLand(); }
+      stepT += dt;
+      if (!air && stepT > 0.22) { stepT = 0; sfxStep(); }
+      while (passed < OBST.length && OBST[passed].x + 24 < px) { passed++; sfxPass(); }
+      if (hit()) { st = "crash"; endAt = performance.now(); bgmStop(); sfxCrash(); }
+      else if (px >= GOAL - 40) { st = "flush"; flushT = 0; bgmStop(); sfxFlush(); }
     } else if (st === "flush") {
       flushT += dt;
-      if (flushT > 2.6) { st = "clear"; endAt = performance.now(); }
+      if (flushT > 2.6) { st = "clear"; endAt = performance.now(); sfxFanfare(); }
     }
   }
 
@@ -176,6 +343,10 @@
     g.fillStyle = "#8b5a2b"; g.fillRect(12, 12, (W - 24) * p, 8);
     g.font = "bold 16px system-ui, sans-serif"; g.textAlign = "left"; g.fillStyle = "#333";
     g.fillText(t.toFixed(1) + " 秒", 14, 42);
+    // 右上の音のボタン（押すと消す・戻す）
+    ell(W - 30, 34, 18, 18, "rgba(255,255,255,0.8)", "#8a9aa8");
+    g.font = "18px system-ui, sans-serif"; g.textAlign = "center";
+    g.fillText(muted || !AC ? "🔇" : "🔊", W - 30, 40);
 
     if (st === "title") {
       text("うんこラン", W / 2, 120, 40, "#8b5a2b");
@@ -195,7 +366,8 @@
   function frame(now) {
     var dt = Math.min(1 / 30, (now - last) / 1000);
     last = now;
-    step(dt);
+    step(Math.max(0, dt));
+    bgmTick();
     draw();
     requestAnimationFrame(frame);
   }

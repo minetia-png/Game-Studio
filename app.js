@@ -80,9 +80,10 @@
     settings = {
       apiKey: (s && s.apiKey) || "",
       model: (s && C.validModel(s.model) && s.model) || C.DEFAULT_MODEL,
-      limit: s && C.validLimit(s.limit) ? s.limit : C.DEFAULT_LIMIT,
-      lockMin: s && C.validLockMin(s.lockMin) ? s.lockMin : C.DEFAULT_LOCK_MIN,
-      budget: s && C.validBudget(s.budget) ? s.budget : C.DEFAULT_BUDGET
+      // 回数・ロックの長さ・予算の上限は、設定から外して決まった値にした（#45 の返事。前に保存した値は使わない）
+      limit: C.DEFAULT_LIMIT,
+      lockMin: C.DEFAULT_LOCK_MIN,
+      budget: C.DEFAULT_BUDGET
     };
     spend = C.normSpend(await kvGet("spend"));
     versions = await allVersions();
@@ -112,10 +113,28 @@
   function modelText(v) {
     return v.n === 0 ? "はじめから入っているゲーム" : C.modelLabel(v.model) + "が作った";
   }
+  // ゲームが動き出したかを確かめる（#38 の返事「うんこゲームが動かない」）。ゲームの頭にインラインの小さな script を足し、
+  // 親へ知らせさせる。3 秒たっても来なければ、配ったサイトの CSP がインラインの script を止めている見込みとして知らせる。
+  // 足すのは出すときだけで、版の HTML（履歴・AI へ送る中身）は変えない。
+  const READY_JS = "<script>try{parent.postMessage({clGameReady:1},\"*\")}catch(e){}<\/script>";
+  let readyTimer = 0;
+  function withReady(html) {
+    const m = /<head[^>]*>/i.exec(html);
+    return m ? html.slice(0, m.index + m[0].length) + READY_JS + html.slice(m.index + m[0].length) : READY_JS + html;
+  }
+  window.addEventListener("message", (e) => {
+    if (e.source === $("stage").contentWindow && e.data && e.data.clGameReady) {
+      clearTimeout(readyTimer);
+      $("stageWarn").hidden = true;
+    }
+  });
   function startGame() {
     const v = current();
     $("playing").textContent = C.versionLabel(v) + "（" + modelText(v) + "）";
-    $("stage").srcdoc = v.html;
+    clearTimeout(readyTimer);
+    $("stageWarn").hidden = true;
+    readyTimer = setTimeout(() => { if (shownTab === "play") $("stageWarn").hidden = false; }, 3000);
+    $("stage").srcdoc = withReady(v.html);
     setTimeout(() => { try { $("stage").focus(); } catch (e) { /* 何もしない */ } }, 50);
   }
   $("restart").addEventListener("click", startGame);
@@ -146,10 +165,10 @@
   // ---- 予算の欄（Issue #45）: 使った金額の概算と残り。上限に着いたら送れない ----
   function fillBudget() {
     const b = C.budgetInfo(spend, settings.budget);
-    $("budgetUsed").textContent = C.usd(b.used);
     $("budgetLeft").textContent = C.usd(b.left);
     $("budgetCap").textContent = "$" + settings.budget;
-    $("budgetCalls").textContent = spend.calls + " 回";
+    // 文字を減らした（#44 の返事）。使った額と回数は、押さえる・重ねると出す
+    $("budgetPanel").title = "使った予算 " + C.usd(b.used) + "（" + spend.calls + " 回）・上限 $" + settings.budget;
     const bar = $("budgetBar");
     bar.style.width = (b.frac * 100).toFixed(1) + "%";
     bar.classList.toggle("warn", b.frac >= 0.8);
@@ -246,8 +265,8 @@
     if (bud.over || bud.wouldOver) {
       fillBudget();
       $("askError").textContent = bud.over
-        ? "予算の上限（$" + settings.budget + "）に着いたので、AI に送るのを止めています。上限は「⚙ 設定」で変えられます。"
-        : "残りの予算（" + C.usd(bud.left) + "）では足りないかもしれないので送りません（この 1 回で最大 " + C.usd(maxCost) + " ほどかかりえます）。安いモデル（ハイク）を選ぶか、上限を「⚙ 設定」で変えてください。";
+        ? "予算の上限（$" + settings.budget + "）に着いたので、AI に送るのを止めています。"
+        : "残りの予算（" + C.usd(bud.left) + "）では足りないかもしれないので送りません（この 1 回で最大 " + C.usd(maxCost) + " ほどかかりえます）。安いハイクなら送れることがあります。";
       return;
     }
     sfx.wake();   // 音は、押したときに鳴らす準備をしておく（ブラウザの決まり）
@@ -326,23 +345,12 @@
   }
 
   // ---- 設定 ----
-  function fillSettings() {   // モデルはゲーム変更で選ぶ（Issue #44）
+  // 設定は API キーと初期化だけ（#45 の返事）。モデルはゲーム変更で選ぶ（Issue #44）
+  function fillSettings() {
     $("apiKey").value = "";
-    $("keyHint").textContent = settings.apiKey
-      ? "キーは保存済みです（…" + settings.apiKey.slice(-4) + "）。変えるときだけ入れてください（空のままなら前のキーを使います）。"
-      : "まだ入っていません。Anthropic の Console で作ったキーを入れてください。";
+    $("keyHint").textContent = settings.apiKey ? "保存済み（…" + settings.apiKey.slice(-4) + "）" : "";
     $("forgetKey").hidden = !settings.apiKey;
-    const locked = C.lockInfo(lockState, settings.limit, Date.now()).locked;
-    $("limit").value = String(settings.limit);
-    $("lockMin").value = String(settings.lockMin);
-    $("limit").disabled = locked;
-    $("lockMin").disabled = locked;
-    $("limitHint").textContent = locked
-      ? "ロック中は、回数とロックの長さを変えられません。"
-      : "AI が版を作れた回数を数えます（失敗した回は数えません）。上限に着くとロックし、明けたら 0 回から数え直します。";
-    $("budget").value = String(settings.budget);
-    $("budgetHint").textContent = "これまでに使った概算: " + C.usd(spend.usd) + "（" + spend.calls + " 回）。上限に着くと AI に送れなくなります。";
-    $("settingsMsg").textContent = memOnly ? "このブラウザでは端末に保存できません。ページを開いている間だけ覚えます。" : "";
+    $("settingsMsg").textContent = memOnly ? "このブラウザでは、開いている間だけ覚えます。" : "";
     $("settingsError").textContent = "";
   }
 
@@ -351,17 +359,8 @@
     $("settingsError").textContent = "";
     const model = settings.model;
     const apiKey = $("apiKey").value.trim() || settings.apiKey;
-    if (apiKey && !C.validKey(apiKey)) { $("settingsError").textContent = "API キーの形が違います（空白や日本語が入っていないか見てください）"; return; }
-    let limit = settings.limit, lockMin = settings.lockMin;
-    if (!C.lockInfo(lockState, settings.limit, Date.now()).locked) {   // ロック中は前の値のまま
-      limit = Number($("limit").value);
-      lockMin = Number($("lockMin").value);
-      if (!C.validLimit(limit)) { $("settingsError").textContent = "ロックまでの回数は、1 から 100 の整数で入れてください"; return; }
-      if (!C.validLockMin(lockMin)) { $("settingsError").textContent = "ロックの長さは、1 から 1440 分の整数で入れてください"; return; }
-    }
-    const budget = Number($("budget").value);
-    if (!C.validBudget(budget)) { $("settingsError").textContent = "予算の上限は、1 から 10000 ドルの数で入れてください"; return; }
-    settings = { apiKey, model, limit, lockMin, budget };
+    if (apiKey && !C.validKey(apiKey)) { $("settingsError").textContent = "API キーの形が違います"; return; }
+    settings = { ...settings, apiKey, model };
     try {
       await kvPut("settings", settings);
       fillSettings();
@@ -377,12 +376,8 @@
     fillSettings();
     $("settingsMsg").textContent = "API キーを消しました。";
   });
-  $("resetPlay").addEventListener("click", async () => {
-    await setCurrent(0);
-    $("settingsMsg").textContent = "遊ぶ版を土台（版 0）に戻しました。";
-  });
   $("resetAll").addEventListener("click", async () => {
-    if (!confirm("API キー・モデル・作ったゲームの履歴・ロックとテストの記録を、この端末から全部消しますか？元に戻せません。")) return;
+    if (!confirm("API キーと作ったゲームを、全部消しますか？元に戻せません。")) return;
     try {
       await clearAll();
       // 使った金額の概算は、初期化しても消さない（消すと上限が効かなくなる。Issue #45）
@@ -545,9 +540,11 @@
     const info = C.lockInfo(lockState, settings.limit, Date.now());
     $("lockPanel").hidden = !info.locked;
     $("askForm").hidden = info.locked;
-    $("leftCount").textContent = info.locked
-      ? "ロック中は頼めません。明けるのを待つか、10 問テストで早く解いてください。"
-      : "あと " + info.left + " 回作り変えられます（" + settings.limit + " 回でロック " + settings.lockMin + " 分）。";
+    // 作り変えられる回数（#44 の返事でアイコンと数だけにした）: 残りを ● 、使った分を ○ で。10 回を超えるときは数だけ
+    $("leftNum").textContent = String(info.left);
+    $("leftDots").textContent = settings.limit <= 10 ? "●".repeat(info.left) + "○".repeat(Math.max(0, settings.limit - info.left)) : "";
+    $("leftCount").classList.toggle("warn", info.left <= 1);
+    $("leftCount").title = settings.limit + " 回作り変えるとロック " + settings.lockMin + " 分";
     if (!info.locked) return;
     $("lockClock").textContent = C.clock(info.remainMs);
     $("lockUntilText").textContent = hhmm(lockState.lockUntil) + " に解除";
