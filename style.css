@@ -22,10 +22,35 @@ fieldset input { width: auto; margin-right: 6px; }
 .tabs { display: flex; background: #5e3a17; padding-top: env(safe-area-inset-top); }
 .tabs button { flex: 1; border: 0; border-radius: 0; background: transparent; color: #f3e6d6; padding: 10px 2px; font-size: 14px; white-space: nowrap; }
 .tabs button.on { background: #fbf6ee; color: #5e3a17; font-weight: 700; }
+/* タブは絵を大きく、名前は小さな札（#47） */
+.tabs button { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 2px 5px; }
+.tabs .tabIcon { font-size: 24px; line-height: 1.1; }
+.tabs .tabName { font-size: 10px; opacity: .85; }
+.tabs button.on .tabIcon { transform: scale(1.12); }
+button.iconBtn { font-size: 18px; min-width: 44px; padding: 6px 10px; }
+/* 💬・🔑 の絵を左に置いた入力（#47。見出しの字のかわり） */
+.ask { display: flex; gap: 8px; align-items: flex-start; margin-top: 12px; }
+.ask .askIcon { font-size: 26px; line-height: 1.4; flex: none; }
+.ask textarea, .ask input { flex: 1; min-width: 0; }
+#send { font-size: 17px; padding: 10px 18px; }
+.pickRow { margin-top: 16px; }
+.rowIcon { font-size: 24px; flex: none; }
+.resetRow { margin-top: 28px; }
+.lockRule { display: flex; justify-content: center; gap: 16px; flex-wrap: wrap; font-size: 17px; margin: 10px 0 4px; }
+.quizPast { display: flex; justify-content: center; align-items: center; gap: 6px; flex-wrap: wrap; margin: 6px 0 0; font-size: 14px; }
+.stars { color: #e9a23b; letter-spacing: 1px; }
+.scoreChip { min-width: 26px; padding: 1px 7px; border-radius: 99px; background: #efe2cc; font-variant-numeric: tabular-nums; }
+.scoreChip.good { background: #cfe9d2; }
+.aiSay { flex-basis: 100%; color: #6b5a48; font-size: 13px; }
+.explainBar { margin-top: 18px; }
+.explainBar h2 { margin: 0; flex: 1; }
+.history .lined { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; }
+.history .lineIcon { font-size: 18px; line-height: 1.5; flex: none; }
 /* 小さな画面（iPhone SE など。#38 の返事）: Safari の帯を除いた高さに合わせ、タブと上の帯を詰める */
 @supports (height: 100dvh) { html, body { height: 100dvh; } }
 @media (max-width: 400px) {
-  .tabs button { font-size: 12px; padding: 9px 1px; }
+  .tabs button { padding: 5px 1px 4px; }
+  .tabs .tabIcon { font-size: 21px; }
   .bar { padding: 4px 6px; }
   .bar button { padding: 6px 8px; font-size: 13px; }
 }
@@ -90,7 +115,6 @@ button.ghost { background: transparent; font-size: 14px; padding: 6px 10px; }
 .budget .note, .budget .error { margin: 4px 0 0; }
 
 .lock { text-align: center; background: #fff4e0; border: 2px solid #e9a23b; border-radius: 14px; padding: 14px 12px; margin: 12px 0; animation: pop .4s ease-out both; }
-.lock .lockTitle { font-size: 20px; font-weight: 800; margin: 6px 0 0; color: #8a4b0f; }
 .lock .lockLeft { font-size: 16px; margin: 2px 0; }
 .lock .lockLeft b { font-size: 26px; font-variant-numeric: tabular-nums; }
 .ringWrap { position: relative; width: 120px; height: 120px; margin: 0 auto; }
@@ -173,8 +197,9 @@ p.field { margin-bottom: 6px; }
 .persona { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 4px 10px; border-width: 2px; border-radius: 14px; text-align: center; transition: transform .15s ease-out; }
 .persona svg { width: 64px; height: 64px; }
 .persona b { font-size: 15px; }
-.persona .role { font-size: 12px; color: #6b5a48; }
-.persona .tip { font-size: 11px; color: #6b5a48; line-height: 1.4; }
+/* 値段（💰 の数）と速さ（⚡ の数）。#47 で役と説明の字のかわりに */
+.persona .price { font-size: 13px; letter-spacing: -2px; }
+.persona .speed { font-size: 12px; letter-spacing: -2px; }
 .persona.on { border-color: #5e3a17; background: #fff4e0; box-shadow: 0 0 0 1px #5e3a17; }
 .persona.on svg { animation: bump .5s ease-out; }
 .persona:active { transform: scale(.96); }
@@ -188,7 +213,6 @@ p.field { margin-bottom: 6px; }
 
 @media (prefers-color-scheme: dark) {
   .lock, .cutRow { background: #3a2a18; border-color: #c97f16; }
-  .lock .lockTitle { color: #f3c47a; }
   .ring .track, .dot { background: #4a3c2f; stroke: #4a3c2f; }
   .explain .ex { background: #2c241d; border-color: #4a3c2f; }
   .explain .boke { background: #4a3d16; }
@@ -203,7 +227,9 @@ p.field { margin-bottom: 6px; }
   .note, .bar span, .history .when, .history .meta, .history .label { color: #bba98f; }
   .history .item { background: #2c241d; border-color: #4a3c2f; }
   .history .item.on { border-color: #c9a27a; box-shadow: 0 0 0 1px #c9a27a; }
-  .persona .role, .persona .tip { color: #bba98f; }
+  .scoreChip { background: #4a3c2f; }
+  .scoreChip.good { background: #2f5a35; }
+  .aiSay { color: #bba98f; }
   .persona.on { background: #3a2a18; border-color: #c9a27a; box-shadow: 0 0 0 1px #c9a27a; }
   .budget, .chip { background: #2c241d; border-color: #4a3c2f; }
   .modePick .pic { background: #2c241d; border-color: #4a3c2f; }

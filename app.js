@@ -134,7 +134,9 @@
   });
   function startGame() {
     const v = current();
-    $("playing").textContent = C.versionLabel(v) + "（" + modelText(v) + "）";
+    // 字を減らした（#47）: 上の帯は版の見出しだけ。誰が作ったかは title に
+    $("playing").textContent = C.versionLabel(v);
+    $("playing").title = modelText(v);
     clearTimeout(readyTimer);
     $("stageWarn").hidden = true;
     readyTimer = setTimeout(() => { if (shownTab === "play") $("stageWarn").hidden = false; }, 3000);
@@ -155,7 +157,7 @@
     for (const v of [BASE_VERSION].concat(versions).reverse()) {
       const o = document.createElement("option");
       o.value = String(v.n);
-      o.textContent = C.versionLabel(v) + (v.n === currentN ? "（遊んでいる版）" : "");
+      o.textContent = (v.n === currentN ? "▶ " : "") + C.versionLabel(v);   // ▶ ＝遊んでいる版（#47）
       sel.appendChild(o);
     }
     sel.value = String(currentN);
@@ -198,8 +200,12 @@
       const on = b.dataset.model === settings.model;
       b.classList.toggle("on", on);
       b.setAttribute("aria-checked", on ? "true" : "false");
+      // 役と説明は title に（#47 で字を外した）
+      const c = C.CREW.find((x) => x.id === b.dataset.model);
+      if (c) b.title = c.name + "（" + c.role + "）: " + c.tip;
     }
-    $("modelName").textContent = C.modelLabel(settings.model);
+    // 3 人以外を選んでいるときだけ、⋯ の横にその名前を出す（3 人なら枠で分かる。#47）
+    $("modelName").textContent = inCrew ? "" : C.modelLabel(settings.model);
     const sel = $("model");
     sel.textContent = "";
     for (const [id, label] of C.MODELS.concat([["__other", "その他（名前を書く）"]])) {
@@ -261,8 +267,8 @@
     $("askError").textContent = "";
     const instruction = $("instruction").value.trim();
     const mode = document.querySelector('input[name="mode"]:checked').value;
-    if (!instruction) { $("askError").textContent = "指示を書いてください"; return; }
-    if (!settings.apiKey) { $("askError").textContent = "先に「⚙ 設定」で API キーを入れてください"; return; }
+    if (!instruction) { $("askError").textContent = "💬 指示を書いてください"; $("instruction").focus(); return; }
+    if (!settings.apiKey) { $("askError").textContent = "🔑 先に ⚙️ 設定で API キーを入れてください"; return; }
     if (C.lockInfo(lockState, settings.limit, Date.now()).locked) { fillLock(); return; }
     // 予算（Issue #45）: 使い切ったら送らない。この 1 回でかかりうるいちばん多い額が残りを超えるときも送らない
     const userText = C.userMessage(mode, current().html, instruction);
@@ -271,8 +277,8 @@
     if (bud.over || bud.wouldOver) {
       fillBudget();
       $("askError").textContent = bud.over
-        ? "予算の上限（$" + settings.budget + "）に着いたので、AI に送るのを止めています。"
-        : "残りの予算（" + C.usd(bud.left) + "）では足りないかもしれないので送りません（この 1 回で最大 " + C.usd(maxCost) + " ほどかかりえます）。安いハイクなら送れることがあります。";
+        ? "🚫 💰 $" + settings.budget + " 使い切り"
+        : "🚫 💰 " + C.usd(bud.left) + " < " + C.usd(maxCost) + "（この 1 回で最大）。💰 のハイクなら送れることがあります";
       return;
     }
     sfx.wake();   // 音は、押したときに鳴らす準備をしておく（ブラウザの決まり）
@@ -280,9 +286,11 @@
     $("send").disabled = true;
     const started = Date.now();
     const tick = setInterval(() => {
-      $("status").textContent = "AI が作っています…（" + Math.round((Date.now() - started) / 1000) + " 秒。数分かかることがあります。この画面のまま待ってください）";
+      // 字を減らした（#47）: 🤖🔨 と秒だけ。数分かかりうることは title に
+      $("status").textContent = "🤖🔨 " + Math.round((Date.now() - started) / 1000) + " 秒…";
     }, 1000);
-    $("status").textContent = "AI に送りました…";
+    $("status").title = "AI が作っています。数分かかることがあります。この画面のまま待ってください";
+    $("status").textContent = "🚀…";
     try {
       const from = current();
       const model = settings.model;
@@ -301,8 +309,8 @@
       await kvPut("lock", lockState);
       show("play");
       if (lockState.lockUntil && !wasLocked) {
-        showFx("lock", "ロック！", settings.limit + " 回作り変えたので、" + settings.lockMin + " 分お休み。" +
-          hhmm(lockState.lockUntil) + " に解除。\n「✎ ゲーム変更」の 10 問テストで早く解けます。");
+        showFx("lock", "ロック！", "🔨×" + settings.limit + " → ⏳ " + settings.lockMin + " 分\n🔓 " +
+          hhmm(lockState.lockUntil) + "\n🪄 の 🎓 10 問テストで早く解ける");
       }
     } catch (err) {
       $("status").textContent = "";
@@ -321,6 +329,22 @@
     if (text !== undefined) x.textContent = text;
     return x;
   }
+  // 3 人なら呼び名だけ、ほかはモデルの名前（#47）
+  function shortModel(id) {
+    const c = C.CREW.find((x) => x.id === id);
+    return c ? c.name : String(id || "?");
+  }
+  // 見出しの字のかわりに絵を左に置いた 1 行（名前は title と aria-label。#47）
+  function lined(icon, name, body) {
+    const row = el("div", "lined");
+    const i = el("span", "lineIcon", icon);
+    i.title = name;
+    i.setAttribute("aria-label", name);
+    i.setAttribute("role", "img");
+    row.appendChild(i);
+    row.appendChild(body);
+    return row;
+  }
   function fillHistory() {
     const ol = $("historyList");
     ol.textContent = "";
@@ -329,20 +353,24 @@
       const head = el("div", "head");
       head.appendChild(el("b", "", "版 " + v.n));
       if (v.at) head.appendChild(el("span", "when", new Date(v.at).toLocaleString("ja-JP")));
-      if (v.n === currentN) head.appendChild(el("span", "tag", "遊んでいる版"));
-      li.appendChild(head);
-      li.appendChild(el("div", "meta", C.originLabel(v) + (v.n ? "・モデル: " + C.modelLabel(v.model) : "")));
-      if (v.n === 0) {
-        li.appendChild(el("p", "inst", "うんこが右へ走り、タップでジャンプ。障害物をよけて便器に着くとゴール。"));
-      } else {
-        li.appendChild(el("p", "label", "指示"));
-        li.appendChild(el("p", "inst", v.instruction));
-        if (v.note) {
-          li.appendChild(el("p", "label", "AI のメモ"));
-          li.appendChild(el("p", "note", v.note));
-        }
+      if (v.n === currentN) {
+        const tag = el("span", "tag", "▶");
+        tag.title = "遊んでいる版";
+        head.appendChild(tag);
       }
-      const btn = el("button", "", "この版で遊ぶ");
+      li.appendChild(head);
+      // 字を減らした（#47）: 作り方は ✏️（作り変えた）・✨（新しく作った）の絵、モデルは呼び名だけ。くわしくは title
+      const meta = el("div", "meta", v.n === 0 ? "🎁" : (v.mode === "new" ? "✨" : "✏️ 版 " + v.from + " →") + " 🤖 " + shortModel(v.model));
+      meta.title = C.originLabel(v) + (v.n ? "・モデル: " + C.modelLabel(v.model) : "");
+      li.appendChild(meta);
+      if (v.n === 0) {
+        li.appendChild(el("p", "inst", "💩🏃 → 🚽"));
+      } else {
+        li.appendChild(lined("💬", "指示", el("p", "inst", v.instruction)));
+        if (v.note) li.appendChild(lined("🤖", "AI のメモ", el("p", "note", v.note)));
+      }
+      const btn = el("button", "", "▶ 遊ぶ");
+      btn.title = "この版で遊ぶ";
       btn.type = "button";
       btn.addEventListener("click", async () => { await setCurrent(v.n); show("play"); });
       li.appendChild(btn);
@@ -354,7 +382,7 @@
   // 設定は API キーと初期化だけ（#45 の返事）。モデルはゲーム変更で選ぶ（Issue #44）
   function fillSettings() {
     $("apiKey").value = "";
-    $("keyHint").textContent = settings.apiKey ? "保存済み（…" + settings.apiKey.slice(-4) + "）" : "";
+    $("keyHint").textContent = settings.apiKey ? "✅ 🔑 …" + settings.apiKey.slice(-4) : "";
     $("forgetKey").hidden = !settings.apiKey;
     $("settingsMsg").textContent = memOnly ? "このブラウザでは、開いている間だけ覚えます。" : "";
     $("settingsError").textContent = "";
@@ -370,7 +398,7 @@
     try {
       await kvPut("settings", settings);
       fillSettings();
-      $("settingsMsg").textContent = "保存しました。";
+      $("settingsMsg").textContent = "✅ 💾";
     } catch (err) {
       $("settingsError").textContent = "保存できませんでした: " + err;
     }
@@ -380,7 +408,7 @@
     settings = { ...settings, apiKey: "" };
     await kvPut("settings", settings);
     fillSettings();
-    $("settingsMsg").textContent = "API キーを消しました。";
+    $("settingsMsg").textContent = "✅ 🗑 🔑";
   });
   $("resetAll").addEventListener("click", async () => {
     if (!confirm("API キーと作ったゲームを、全部消しますか？元に戻せません。")) return;
@@ -394,7 +422,7 @@
       lockState = C.normLock(null);
       quizState = Q.normState(null);
       fillSettings();
-      $("settingsMsg").textContent = "全部消して、はじめの状態に戻しました。";
+      $("settingsMsg").textContent = "✅ 🗑 → 🎁";
     } catch (err) {
       $("settingsError").textContent = "消せませんでした: " + err;
     }
@@ -553,11 +581,30 @@
     $("leftCount").title = settings.limit + " 回作り変えるとロック " + settings.lockMin + " 分";
     if (!info.locked) return;
     $("lockClock").textContent = C.clock(info.remainMs);
-    $("lockUntilText").textContent = hhmm(lockState.lockUntil) + " に解除";
+    $("lockUntilText").textContent = "🔓 " + hhmm(lockState.lockUntil);
+    $("lockPerQ").textContent = Math.max(1, Math.round(info.totalMs / 10 / 60000)) + " 分";
     setRing("ringProg", info.totalMs ? info.remainMs / info.totalMs : 0);
-    const past = quizState.history.slice(0, 5).map((h) => h.score).join("・");
-    $("quizPast").textContent = "今のむずかしさ: " + Q.levelLabel(quizState.rating) + (past ? "。これまでの点（新しい順）: " + past : "") +
-      (quizState.ai ? "\nAI の見立て（" + quizState.ai.tests + " 回目のあと）: " + Q.levelLabel(quizState.ai.level) + (quizState.ai.comment ? "「" + quizState.ai.comment + "」" : "") : "");
+    // むずかしさは ★ の数、これまでの点は小さな札（#47）。言葉は title に
+    const box = $("quizPast");
+    box.textContent = "";
+    const lv = el("span", "stars", stars(quizState.rating));
+    lv.title = "今のむずかしさ: " + Q.levelLabel(quizState.rating);
+    box.appendChild(lv);
+    for (const h of quizState.history.slice(0, 5)) {
+      const s = el("span", "scoreChip" + (h.score >= Q.TARGET ? " good" : ""), String(h.score));
+      s.title = "これまでの点（新しい順）";
+      box.appendChild(s);
+    }
+    if (quizState.ai) {
+      const a = el("span", "aiSay", "🤖 " + stars(quizState.ai.level) + (quizState.ai.comment ? "「" + quizState.ai.comment + "」" : ""));
+      a.title = "AI の見立て（" + quizState.ai.tests + " 回目のあと）: " + Q.levelLabel(quizState.ai.level);
+      box.appendChild(a);
+    }
+  }
+  // むずかしさ（段 1〜5）を ★ の数で（#47）
+  function stars(rating) {
+    const n = Math.max(1, Math.min(5, Math.round(Number(rating) || 1)));
+    return "★".repeat(n) + "☆".repeat(5 - n);
   }
 
   // 1 秒ごと: 残りを進め、時が来たら明ける
@@ -568,7 +615,7 @@
       kvPut("lock", lockState).catch(() => {});
       if (shownTab === "change") {
         fillLock();
-        showFx("unlock", "ロック解除！", "時間が来ました。また AI に作り変えを頼めます。");
+        showFx("unlock", "ロック解除！", "⏰ → 🪄 OK");
       }
       return;
     }
@@ -600,9 +647,11 @@
     box.hidden = false;
     box.textContent = "";
     const head = el("div", "qhead");
-    head.appendChild(el("b", "", "第 " + (cur.i + 1) + " 問 / " + cur.qs.length));
+    head.appendChild(el("b", "", (cur.i + 1) + " / " + cur.qs.length));
     head.appendChild(el("span", "tag", q.cat));
-    head.appendChild(el("span", "tag lv", Q.LEVELS[q.lv]));
+    const lvTag = el("span", "tag lv", stars(q.lv));   // むずかしさは ★ の数（#47）。言葉は title
+    lvTag.title = Q.LEVELS[q.lv];
+    head.appendChild(lvTag);
     box.appendChild(head);
     const dots = el("div", "dots");
     for (let k = 0; k < cur.qs.length; k++) dots.appendChild(el("span", k < cur.i ? "dot done" : k === cur.i ? "dot now" : "dot"));
@@ -610,7 +659,9 @@
     const qt = el("p", "qtext", q.q);
     box.appendChild(qt);
     const msg = el("p", "note", "");
-    const say = el("button", "ghost", "🔊 問題を読む");
+    const say = el("button", "ghost", "🔊");
+    say.title = "問題を読む";
+    say.setAttribute("aria-label", "問題を読む");
     say.type = "button";
     say.addEventListener("click", () => sayOrTell([{ text: q.q + "。" + q.c.map((c, k) => (k + 1) + "、" + c).join("。"), el: qt }], msg));
     box.appendChild(say);
@@ -678,7 +729,9 @@
     if (g.score === g.total) { sfx.fanfare(); $("scoreMsg").textContent = "全問正解！ 天才か！"; }
     else if (g.score >= Q.TARGET) { sfx.good(); $("scoreMsg").textContent = "よくできました！"; }
     else { sfx.bad(); $("scoreMsg").textContent = g.score >= 5 ? "おしい！ 解説を読んで、もう一回いこう。" : "むずかしかったね。次は少しやさしくなります。"; }
-    $("levelText").textContent = (r.wasLocked ? "" : "ロックはもう明けていました。") +
+    // 字を減らした（#47）: 次のむずかしさは ★ の数。言葉は title
+    $("levelText").textContent = (r.wasLocked ? "" : "🔓 ") + "次 " + stars(quizState.rating);
+    $("levelText").title = (r.wasLocked ? "" : "ロックはもう明けていました。") +
       "次のむずかしさ: " + Q.levelLabel(quizState.rating) + "（だいたい " + Q.TARGET + " 点になるように合わせます）";
 
     if (r.wasLocked) {
@@ -696,12 +749,12 @@
       if (g.score) sfx.cut();
       const after = C.lockInfo(lockState, settings.limit, Date.now());
       setRing("quizRing", after.locked && after.totalMs ? after.remainMs / after.totalMs : 0);
-      $("cutLeft").textContent = after.locked ? "解除まで あと " + C.clock(after.remainMs) + "（" + hhmm(lockState.lockUntil) + "）" : "解除しました！";
+      $("cutLeft").textContent = after.locked ? "⏳ " + C.clock(after.remainMs) + "（🔓 " + hhmm(lockState.lockUntil) + "）" : "🔓！";
       if (r.unlocked) {
         await sleep(1000);
         if (quiz !== cur) return;
         $("quizRingIcon").textContent = "🔓";
-        showFx("unlock", g.score === g.total ? "完全解除！" : "ロック解除！", "また AI に作り変えを頼めます。");
+        showFx("unlock", g.score === g.total ? "完全解除！" : "ロック解除！", "🪄 OK");
       }
     }
     $("quizAgain").hidden = !C.lockInfo(lockState, settings.limit, Date.now()).locked;
@@ -747,10 +800,11 @@
       const base = 0.3 + idx * 0.9;
       const lines = [
         ["exq", "第 " + w.n + " 問（" + w.q.cat + "） " + w.q.q],
-        ["mine", "あなた: ✗ " + (w.chosen >= 0 && w.q.c[w.chosen] !== undefined ? w.q.c[w.chosen] : "（答えなし）")],
-        ["right", "正解: ○ " + w.q.c[w.q.a]],
-        ["boke", "🙃 ボケ「" + w.q.boke + "」"],
-        ["tsukkomi", "👋 ツッコミ「" + w.q.tsukkomi + "」"]
+        // 「あなた」「正解」「ボケ」「ツッコミ」の字は外し、❌・⭕・🙃・👋 の絵で分ける（#47）
+        ["mine", "❌ " + (w.chosen >= 0 && w.q.c[w.chosen] !== undefined ? w.q.c[w.chosen] : "—")],
+        ["right", "⭕ " + w.q.c[w.q.a]],
+        ["boke", "🙃「" + w.q.boke + "」"],
+        ["tsukkomi", "👋「" + w.q.tsukkomi + "」"]
       ].map(([cls, text], k) => {
         const p = el("p", "line " + cls, text);
         p.style.animationDelay = (base + k * 0.6).toFixed(2) + "s";
@@ -763,7 +817,9 @@
         { text: w.q.tsukkomi, pitch: 0.8, rate: 1.15, el: lines[4] }
       ];
       explainParts = explainParts.concat(parts);
-      const b = el("button", "ghost line", "🔊 この解説を読む");
+      const b = el("button", "ghost line", "🔊");
+      b.title = "この解説を読む";
+      b.setAttribute("aria-label", "この解説を読む");
       b.type = "button";
       b.style.animationDelay = (base + 3).toFixed(2) + "s";
       b.addEventListener("click", () => sayOrTell(parts, $("voiceMsg")));
