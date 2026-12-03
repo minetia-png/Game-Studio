@@ -18,12 +18,12 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <!-- タブ（#47 で絵を大きく、字を小さな札に）: 名前は aria-label と title にも -->
+  <!-- タブ（#47 で絵を大きく、字を小さな札に。#44 の返事で、読みも名前も「あそぶ・つくる・さくひん・せってい」にそろえ、履歴は 🖼️ さくひん に） -->
   <nav class="tabs" data-screen="studio.tabs">
-    <button type="button" data-tab="play" class="on" title="ゲーム開始" aria-label="ゲーム開始"><span class="tabIcon" aria-hidden="true">🎮</span><span class="tabName" aria-hidden="true">あそぶ</span></button>
-    <button type="button" data-tab="change" title="ゲーム変更" aria-label="ゲーム変更"><span class="tabIcon" aria-hidden="true">🪄</span><span class="tabName" aria-hidden="true">つくる</span></button>
-    <button type="button" data-tab="history" title="履歴" aria-label="履歴"><span class="tabIcon" aria-hidden="true">🕘</span><span class="tabName" aria-hidden="true">れきし</span></button>
-    <button type="button" data-tab="settings" title="設定" aria-label="設定"><span class="tabIcon" aria-hidden="true">⚙️</span><span class="tabName" aria-hidden="true">せってい</span></button>
+    <button type="button" data-tab="play" class="on" title="あそぶ：今の作品で遊ぶ" aria-label="あそぶ"><span class="tabIcon" aria-hidden="true">🎮</span><span class="tabName" aria-hidden="true">あそぶ</span></button>
+    <button type="button" data-tab="change" title="つくる：AI に作品を作り変えてもらう" aria-label="つくる"><span class="tabIcon" aria-hidden="true">🪄</span><span class="tabName" aria-hidden="true">つくる</span></button>
+    <button type="button" data-tab="history" title="さくひん：これまでに作った作品" aria-label="さくひん"><span class="tabIcon" aria-hidden="true">🖼️</span><span class="tabName" aria-hidden="true">さくひん</span></button>
+    <button type="button" data-tab="settings" title="せってい：API キー・ロック・予算" aria-label="せってい"><span class="tabIcon" aria-hidden="true">⚙️</span><span class="tabName" aria-hidden="true">せってい</span></button>
   </nav>
 
   <!-- ゲーム開始: 選んでいる版を遊ぶ -->
@@ -129,8 +129,8 @@
       </details>
       <!-- 作り方（#44 の返事で絵だけにした）: 左＝今の版を作り変える（ゲームの画面にえんぴつ）、右＝新しく作る（白い紙にきらきら）。説明は title と aria-label -->
       <div class="modes" role="radiogroup" aria-label="作り方">
-        <label class="modePick" title="今遊んでいる版を作り変える">
-          <input type="radio" name="mode" value="change" checked aria-label="今遊んでいる版を作り変える">
+        <label class="modePick" title="今遊んでいる作品を作り変える">
+          <input type="radio" name="mode" value="change" checked aria-label="今遊んでいる作品を作り変える">
           <span class="pic">
             <svg viewBox="0 0 80 64" aria-hidden="true">
               <rect x="6" y="8" width="56" height="42" rx="6" fill="#2f4b6e"/>
@@ -166,8 +166,8 @@
     <!-- 遊ぶ版を切り替える（#47 で見出しを外し、🎮 の絵と ▶ だけに） -->
     <div class="row pickRow">
       <span class="rowIcon" aria-hidden="true">🎮</span>
-      <select id="pick" aria-label="遊ぶ版を切り替える"></select>
-      <button type="button" id="usePick" class="iconBtn" title="この版で遊ぶ" aria-label="この版で遊ぶ">▶</button>
+      <select id="pick" aria-label="遊ぶ作品を切り替える"></select>
+      <button type="button" id="usePick" class="iconBtn" title="この作品で遊ぶ" aria-label="この作品で遊ぶ">▶</button>
     </div>
 
     <!-- 予算の欄（Issue #45。#44 の返事でアイコンと数だけにした）: 残りと上限、棒。くわしくは title に -->
@@ -212,7 +212,7 @@
       <ol id="explainList" class="explain"></ol>
       <div class="row">
         <button type="button" id="quizAgain" class="iconBtn" title="もう一度テスト" aria-label="もう一度テスト">🔁 🎓</button>
-        <button type="button" id="quizBack" class="iconBtn" title="ゲーム変更へ戻る" aria-label="ゲーム変更へ戻る">↩ 🪄</button>
+        <button type="button" id="quizBack" class="iconBtn" title="つくるへ戻る" aria-label="つくるへ戻る">↩ 🪄</button>
       </div>
     </div>
   </section>

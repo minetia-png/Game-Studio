@@ -113,17 +113,17 @@
     return list.reduce((m, v) => Math.max(m, v.n), 0) + 1;
   }
 
-  /** 版の一覧の見出し（版 0 は土台のゲーム）。 */
+  /** 版の一覧の見出し（版 0 は土台のゲーム）。画面では「版」を「作品」と呼ぶ（#44 の返事）。 */
   function versionLabel(v) {
-    if (!v || v.n === 0) return "版 0： 土台（うんこラン）";
+    if (!v || v.n === 0) return "作品 0： 土台（うんこラン）";
     const first = String(v.instruction || "").split("\n")[0];
-    return "版 " + v.n + "： " + (first.length > 24 ? first.slice(0, 24) + "…" : first);
+    return "作品 " + v.n + "： " + (first.length > 24 ? first.slice(0, 24) + "…" : first);
   }
 
   /** 作り方の説明（履歴に出す）。 */
   function originLabel(v) {
     if (!v || v.n === 0) return "はじめから入っているゲーム";
-    return v.mode === "new" ? "新しいゲームとして作った" : "版 " + v.from + " を作り変えた";
+    return v.mode === "new" ? "新しいゲームとして作った" : "作品 " + v.from + " を作り変えた";
   }
 
   // ---- 作り変えの回数とロック（Issue #41） ----

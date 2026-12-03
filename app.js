@@ -160,10 +160,11 @@
       o.textContent = (v.n === currentN ? "▶ " : "") + C.versionLabel(v);   // ▶ ＝遊んでいる版（#47）
       sel.appendChild(o);
     }
-    sel.value = String(currentN);
-    // 作り方の絵の札は「版 n」だけ。くわしい名前は title に（#44 の返事）
-    $("baseName").textContent = "版 " + current().n;
-    $("baseName").parentElement.parentElement.title = "今遊んでいる版を作り変える（" + C.versionLabel(current()) + "）";
+    // いつも最新の作品を選んでおく（#44 の返事）。遊んでいる作品には ▶ が付く
+    sel.value = String(versions.length ? Math.max(...versions.map((v) => v.n)) : 0);
+    // 作り方の絵の札は「作品 n」だけ。くわしい名前は title に（#44 の返事。「版」を「作品」と呼ぶことにした）
+    $("baseName").textContent = "作品 " + current().n;
+    $("baseName").parentElement.parentElement.title = "今遊んでいる作品を作り変える（" + C.versionLabel(current()) + "）";
     $("askError").textContent = "";
     fillModel();
     fillLock();
@@ -268,7 +269,7 @@
     const instruction = $("instruction").value.trim();
     const mode = document.querySelector('input[name="mode"]:checked').value;
     if (!instruction) { $("askError").textContent = "💬 指示を書いてください"; $("instruction").focus(); return; }
-    if (!settings.apiKey) { $("askError").textContent = "🔑 先に ⚙️ 設定で API キーを入れてください"; return; }
+    if (!settings.apiKey) { $("askError").textContent = "🔑 先に ⚙️ せっていで API キーを入れてください"; return; }
     if (C.lockInfo(lockState, settings.limit, Date.now()).locked) { fillLock(); return; }
     // 予算（Issue #45）: 使い切ったら送らない。この 1 回でかかりうるいちばん多い額が残りを超えるときも送らない
     const userText = C.userMessage(mode, current().html, instruction);
@@ -351,16 +352,16 @@
     for (const v of [BASE_VERSION].concat(versions).reverse()) {
       const li = el("li", v.n === currentN ? "item on" : "item");
       const head = el("div", "head");
-      head.appendChild(el("b", "", "版 " + v.n));
+      head.appendChild(el("b", "", "作品 " + v.n));
       if (v.at) head.appendChild(el("span", "when", new Date(v.at).toLocaleString("ja-JP")));
       if (v.n === currentN) {
         const tag = el("span", "tag", "▶");
-        tag.title = "遊んでいる版";
+        tag.title = "遊んでいる作品";
         head.appendChild(tag);
       }
       li.appendChild(head);
       // 字を減らした（#47）: 作り方は ✏️（作り変えた）・✨（新しく作った）の絵、モデルは呼び名だけ。くわしくは title
-      const meta = el("div", "meta", v.n === 0 ? "🎁" : (v.mode === "new" ? "✨" : "✏️ 版 " + v.from + " →") + " 🤖 " + shortModel(v.model));
+      const meta = el("div", "meta", v.n === 0 ? "🎁" : (v.mode === "new" ? "✨" : "✏️ 作品 " + v.from + " →") + " 🤖 " + shortModel(v.model));
       meta.title = C.originLabel(v) + (v.n ? "・モデル: " + C.modelLabel(v.model) : "");
       li.appendChild(meta);
       if (v.n === 0) {
@@ -370,7 +371,7 @@
         if (v.note) li.appendChild(lined("🤖", "AI のメモ", el("p", "note", v.note)));
       }
       const btn = el("button", "", "▶ 遊ぶ");
-      btn.title = "この版で遊ぶ";
+      btn.title = "この作品で遊ぶ";
       btn.type = "button";
       btn.addEventListener("click", async () => { await setCurrent(v.n); show("play"); });
       li.appendChild(btn);
@@ -404,7 +405,7 @@
     }
   });
   $("forgetKey").addEventListener("click", async () => {
-    if (!confirm("API キーを、この端末から消しますか？（作ったゲームの履歴は残ります）")) return;
+    if (!confirm("API キーを、この端末から消しますか？（作った作品は残ります）")) return;
     settings = { ...settings, apiKey: "" };
     await kvPut("settings", settings);
     fillSettings();
