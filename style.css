@@ -22,6 +22,13 @@ fieldset input { width: auto; margin-right: 6px; }
 .tabs { display: flex; background: #5e3a17; padding-top: env(safe-area-inset-top); }
 .tabs button { flex: 1; border: 0; border-radius: 0; background: transparent; color: #f3e6d6; padding: 10px 2px; font-size: 14px; white-space: nowrap; }
 .tabs button.on { background: #fbf6ee; color: #5e3a17; font-weight: 700; }
+/* 小さな画面（iPhone SE など。#38 の返事）: Safari の帯を除いた高さに合わせ、タブと上の帯を詰める */
+@supports (height: 100dvh) { html, body { height: 100dvh; } }
+@media (max-width: 400px) {
+  .tabs button { font-size: 12px; padding: 9px 1px; }
+  .bar { padding: 4px 6px; }
+  .bar button { padding: 6px 8px; font-size: 13px; }
+}
 
 .view { flex: 1; min-height: 0; }
 .view[hidden] { display: none; }
@@ -56,6 +63,16 @@ button.ghost { background: transparent; font-size: 14px; padding: 6px 10px; }
 .budget .budgetMain { flex: 1; min-width: 0; }
 .budget .budgetCap { color: #6b5a48; }
 .budget .budgetNums { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; font-size: 14px; }
+/* 作り方の 2 つの絵（#44 の返事）: ラジオは隠し、選んだ絵に枠を付ける */
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0 4px; }
+.modePick { position: relative; display: block; cursor: pointer; }
+.modePick input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.modePick .pic { position: relative; display: flex; justify-content: center; padding: 6px; border: 2px solid #e2d6c6; border-radius: 14px; background: #fff; transition: transform .15s ease-out; }
+.modePick .pic svg { width: 96px; height: 76px; }
+.modePick input:checked + .pic { border-color: #5e3a17; background: #fff4e0; box-shadow: 0 0 0 1px #5e3a17; }
+.modePick input:focus-visible + .pic { outline: 2px solid #1b6fb3; outline-offset: 2px; }
+.modePick:active .pic { transform: scale(.96); }
+.modePick .badge { position: absolute; top: 4px; left: 6px; background: #5e3a17; color: #fff; font-size: 11px; border-radius: 99px; padding: 1px 7px; }
 /* 作り変えられる回数（#44 の返事）: 「AI に送る」の横の小さな札 */
 .sendRow { margin-top: 8px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid #e3cfae; border-radius: 99px; background: #fffaf1; font-size: 14px; }
@@ -189,6 +206,8 @@ p.field { margin-bottom: 6px; }
   .persona .role, .persona .tip { color: #bba98f; }
   .persona.on { background: #3a2a18; border-color: #c9a27a; box-shadow: 0 0 0 1px #c9a27a; }
   .budget, .chip { background: #2c241d; border-color: #4a3c2f; }
+  .modePick .pic { background: #2c241d; border-color: #4a3c2f; }
+  .modePick input:checked + .pic { background: #3a2a18; border-color: #c9a27a; box-shadow: 0 0 0 1px #c9a27a; }
   .budget .budgetTrack { background: #4a3c2f; }
   .budget .budgetCap { color: #bba98f; }
   .budget.over { background: #3a1f1a; border-color: #c0392b; }

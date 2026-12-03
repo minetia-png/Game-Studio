@@ -124,11 +124,40 @@
         </label>
         <p class="error" id="modelError" role="alert"></p>
       </details>
-      <fieldset>
-        <legend>作り方</legend>
-        <label><input type="radio" name="mode" value="change" checked> 今遊んでいる版を作り変える（<span id="baseName"></span>）</label>
-        <label><input type="radio" name="mode" value="new"> 新しいゲームを作る（今のゲームを元にしない）</label>
-      </fieldset>
+      <!-- 作り方（#44 の返事で絵だけにした）: 左＝今の版を作り変える（ゲームの画面にえんぴつ）、右＝新しく作る（白い紙にきらきら）。説明は title と aria-label -->
+      <div class="modes" role="radiogroup" aria-label="作り方">
+        <label class="modePick" title="今遊んでいる版を作り変える">
+          <input type="radio" name="mode" value="change" checked aria-label="今遊んでいる版を作り変える">
+          <span class="pic">
+            <svg viewBox="0 0 80 64" aria-hidden="true">
+              <rect x="6" y="8" width="56" height="42" rx="6" fill="#2f4b6e"/>
+              <rect x="10" y="12" width="48" height="34" rx="3" fill="#bfe3ff"/>
+              <rect x="10" y="38" width="48" height="8" fill="#7cc46b"/>
+              <circle cx="24" cy="32" r="6" fill="#8a5a2b"/><circle cx="22" cy="30" r="1.2" fill="#fff"/><circle cx="26" cy="30" r="1.2" fill="#fff"/>
+              <rect x="40" y="30" width="6" height="8" rx="1" fill="#c0392b"/>
+              <g transform="rotate(-40 62 44)">
+                <rect x="50" y="40" width="26" height="8" rx="1.5" fill="#f5c518" stroke="#8a6a10"/>
+                <path d="M50 40 L42 44 L50 48Z" fill="#f3d3b5" stroke="#8a6a10"/>
+                <path d="M42 44 L45 42.5 L45 45.5Z" fill="#2b2118"/>
+                <rect x="72" y="40" width="4" height="8" fill="#e88"/>
+              </g>
+            </svg>
+            <span class="badge" id="baseName"></span>
+          </span>
+        </label>
+        <label class="modePick" title="新しいゲームを作る（今のゲームを元にしない）">
+          <input type="radio" name="mode" value="new" aria-label="新しいゲームを作る（今のゲームを元にしない）">
+          <span class="pic">
+            <svg viewBox="0 0 80 64" aria-hidden="true">
+              <path d="M20 6 H50 L62 18 V58 H20Z" fill="#fff" stroke="#c9b8a3" stroke-width="2"/>
+              <path d="M50 6 V18 H62" fill="#f1e8db" stroke="#c9b8a3" stroke-width="2"/>
+              <path d="M41 22 L44 32 L54 35 L44 38 L41 48 L38 38 L28 35 L38 32Z" fill="#f5c518" stroke="#c97f16"/>
+              <path d="M58 40 L59.5 44 L63.5 45.5 L59.5 47 L58 51 L56.5 47 L52.5 45.5 L56.5 44Z" fill="#e9a23b"/>
+              <path d="M26 12 L27 15 L30 16 L27 17 L26 20 L25 17 L22 16 L25 15Z" fill="#e9a23b"/>
+            </svg>
+          </span>
+        </label>
+      </div>
     </form>
 
     <h2>遊ぶ版を切り替える</h2>
@@ -146,7 +175,6 @@
         <p class="error" id="budgetOver" hidden>予算切れ（⚙ 設定で上限を変える）</p>
       </div>
     </div>
-    <p class="note">送ると、元のゲームの HTML（新しく作るときは送らない）と指示の文が、この端末から Anthropic の API へ直接送られます。払いは設定の API キーに付きます。できたゲームは新しい版として残り、前の版は消えません。💰 の予算は、AI の返事に付く使ったトークン数からこの端末で数えた概算です（本当の請求は Anthropic の Console で見てください）。</p>
   </section>
 
   <!-- 10 問テスト（Issue #41）: ロック中に 1 問ずつ出し、最後に採点・ロックを縮める・まちがえた問題の解説 -->
@@ -205,7 +233,7 @@
       <p class="note" id="settingsMsg" aria-live="polite"></p>
       <p class="error" id="settingsError" role="alert"></p>
     </form>
-    <p class="note">キーはこの端末にだけ置き、Anthropic へ送るときだけ使います。</p>
+    <p class="note">キーはこの端末にだけ置き、Anthropic へ送るときだけ使います。送るのは指示の文と、作り変えるときは元のゲームの HTML。💰 の予算はこの端末で数えた概算です。</p>
 
     <h2>初期化</h2>
     <div class="row">

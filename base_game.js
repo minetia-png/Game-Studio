@@ -33,6 +33,9 @@
   ];
   var SIZE = { rock: { w: 36, h: 26 }, cone: { w: 26, h: 42 } };
   var W = 640, scale = 1;
+  // 画面の大きさに合わせる（#38 の返事「iPhone SE で入り切らない」）: 遊ぶ帯（高さ H）を、横は少なくとも MINW だけ見えるように縮める。
+  // 縦長の画面では帯が画面の高さより低くなるので、上下の空きに空と土を描き足し、帯を少し下寄りの真ん中に置く（offY）。
+  var MINW = 560, VH = 360, offY = 0;
   var st, px, py, vy, t, flushT, lastTap = 0, endAt = 0, passed = 0, stepT = 0;
 
   // ---- 音（Web Audio でその場で作る。音のファイルは使わない。#38 の返事「音を豪華に」） ----
@@ -181,7 +184,8 @@
   }
   function onSoundButton(e) {
     if (!e || typeof e.clientX !== "number") return false;
-    var gx = e.clientX * (window.devicePixelRatio || 1) / scale, gy = e.clientY * (window.devicePixelRatio || 1) / scale;
+    var k = cv.width / Math.max(1, cv.clientWidth || cv.width);   // 画面の点 → canvas の点（2 倍までに抑えた倍率）
+    var gx = e.clientX * k / scale, gy = e.clientY * k / scale;
     return Math.abs(gx - (W - 30)) < 26 && Math.abs(gy - 34) < 26;
   }
   function toggleMute() {
@@ -189,14 +193,26 @@
     if (master) master.gain.value = muted ? 0 : VOL;
   }
 
+  // iPhone の Safari では、iframe の中の大きさが読み込みの直後に 0 のことがあり、そのあと resize が来ないことがある
+  // （#38 の返事「PC では動くが iPhone の Safari では動かない」）。そのため毎こま大きさを見て、変わっていたら測り直す（frame の中）。
+  function viewSize() {
+    var de = document.documentElement;
+    var w = (de && de.clientWidth) || window.innerWidth || 0;
+    var h = (de && de.clientHeight) || window.innerHeight || 0;
+    var dpr = Math.min(2, window.devicePixelRatio || 1);   // iPhone の canvas の大きさの上限に当たらないように 2 倍まで
+    return { w: Math.max(1, Math.floor(w * dpr)), h: Math.max(1, Math.floor(h * dpr)) };
+  }
   function resize() {
-    var dpr = window.devicePixelRatio || 1;
-    cv.width = Math.max(1, Math.floor(window.innerWidth * dpr));
-    cv.height = Math.max(1, Math.floor(window.innerHeight * dpr));
-    scale = cv.height / H;
+    var s = viewSize();
+    cv.width = s.w;
+    cv.height = s.h;
+    scale = Math.min(cv.height / H, cv.width / MINW);
     W = cv.width / scale;
+    VH = cv.height / scale;
+    offY = Math.max(0, (VH - H) * 0.55);
   }
   window.addEventListener("resize", resize);
+  window.addEventListener("orientationchange", function () { setTimeout(resize, 200); });
   resize();
 
   function reset() { st = "title"; px = 0; py = GROUND; vy = 0; t = 0; flushT = 0; passed = 0; stepT = 0; }
@@ -302,20 +318,23 @@
   }
   function text(s, x, y, size, color) {
     g.font = "bold " + size + "px system-ui, sans-serif"; g.textAlign = "center";
+    var w = g.measureText(s).width;
+    if (w > W - 24) { size = Math.max(10, Math.floor(size * (W - 24) / w)); g.font = "bold " + size + "px system-ui, sans-serif"; }   // 幅に入るまで字を小さく
     g.lineWidth = 5; g.strokeStyle = "#fff"; g.strokeText(s, x, y);
     g.fillStyle = color || "#333"; g.fillText(s, x, y);
   }
 
   function draw() {
     g.setTransform(scale, 0, 0, scale, 0, 0);
+    g.fillStyle = "#bfe6ff"; g.fillRect(0, 0, W, offY + GROUND);          // 画面全体の空と土（縦長の空きも埋める）
+    g.fillStyle = "#c79a64"; g.fillRect(0, offY + GROUND, W, VH);
+    g.setTransform(scale, 0, 0, scale, 0, offY * scale);                  // ここから遊ぶ帯
     var cam = Math.min(px - W * 0.25, GOAL - W * 0.6);
-    g.fillStyle = "#bfe6ff"; g.fillRect(0, 0, W, H);
     for (var k = Math.floor(cam * 0.4 / 260) - 1; k < Math.floor((cam * 0.4 + W) / 260) + 2; k++) {
       var cx = k * 260 - cam * 0.4 + 60, cy = 60 + (k * 37 % 3 + 3) % 3 * 22;
       ell(cx, cy, 34, 13, "#fff"); ell(cx + 24, cy - 8, 22, 12, "#fff");
     }
     g.fillStyle = "#7cc36b"; g.fillRect(0, GROUND, W, 8);
-    g.fillStyle = "#c79a64"; g.fillRect(0, GROUND + 8, W, H - GROUND);
     toilet(GOAL - cam, st === "flush" || st === "clear" ? flushT : 0);
     for (var i = 0; i < OBST.length; i++) {
       var ox = OBST[i].x - cam;
@@ -338,6 +357,23 @@
       poop(px - cam, py, st === "crash" ? -0.4 : 0, 1, squish);
     }
 
+    // 文の札（遊ぶ帯の中）
+    if (st === "title") {
+      text("うんこラン", W / 2, 120, 40, "#8b5a2b");
+      text("タップでジャンプ。便器までたどり着こう", W / 2, 160, 18);
+      text("タップではじめる", W / 2, 200, 20, "#1b6fb3");
+      if (VH > W * 1.1) text("横向きにすると大きく遊べます", W / 2, 236, 15, "#555");
+    } else if (st === "crash") {
+      text("ぶつかった！", W / 2, 130, 34, "#c0392b");
+      text("タップでもう一回", W / 2, 172, 20, "#1b6fb3");
+    } else if (st === "clear") {
+      text("ゴール！", W / 2, 110, 40, "#2e8b57");
+      text(t.toFixed(1) + " 秒で流れた", W / 2, 150, 20);
+      text("タップでもう一回", W / 2, 186, 20, "#1b6fb3");
+    }
+
+    // 上の帯（進み具合・秒・音のボタン）は、画面のいちばん上に出す
+    g.setTransform(scale, 0, 0, scale, 0, 0);
     var p = Math.min(1, px / (GOAL - 40));
     g.fillStyle = "rgba(255,255,255,0.7)"; g.fillRect(12, 12, W - 24, 8);
     g.fillStyle = "#8b5a2b"; g.fillRect(12, 12, (W - 24) * p, 8);
@@ -347,25 +383,14 @@
     ell(W - 30, 34, 18, 18, "rgba(255,255,255,0.8)", "#8a9aa8");
     g.font = "18px system-ui, sans-serif"; g.textAlign = "center";
     g.fillText(muted || !AC ? "🔇" : "🔊", W - 30, 40);
-
-    if (st === "title") {
-      text("うんこラン", W / 2, 120, 40, "#8b5a2b");
-      text("タップでジャンプ。便器までたどり着こう", W / 2, 160, 18);
-      text("タップではじめる", W / 2, 200, 20, "#1b6fb3");
-    } else if (st === "crash") {
-      text("ぶつかった！", W / 2, 130, 34, "#c0392b");
-      text("タップでもう一回", W / 2, 172, 20, "#1b6fb3");
-    } else if (st === "clear") {
-      text("ゴール！", W / 2, 110, 40, "#2e8b57");
-      text(t.toFixed(1) + " 秒で流れた", W / 2, 150, 20);
-      text("タップでもう一回", W / 2, 186, 20, "#1b6fb3");
-    }
   }
 
   var last = performance.now();
   function frame(now) {
     var dt = Math.min(1 / 30, (now - last) / 1000);
     last = now;
+    var s = viewSize();
+    if (s.w !== cv.width || s.h !== cv.height) resize();
     step(Math.max(0, dt));
     bgmTick();
     draw();
