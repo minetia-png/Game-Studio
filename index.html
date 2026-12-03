@@ -18,18 +18,19 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <!-- タブ（#47 で絵を大きく、字を小さな札に）: 名前は aria-label と title にも -->
   <nav class="tabs" data-screen="studio.tabs">
-    <button type="button" data-tab="play" class="on">▶ ゲーム開始</button>
-    <button type="button" data-tab="change">✎ ゲーム変更</button>
-    <button type="button" data-tab="history">🕘 履歴</button>
-    <button type="button" data-tab="settings">⚙ 設定</button>
+    <button type="button" data-tab="play" class="on" title="ゲーム開始" aria-label="ゲーム開始"><span class="tabIcon" aria-hidden="true">🎮</span><span class="tabName" aria-hidden="true">あそぶ</span></button>
+    <button type="button" data-tab="change" title="ゲーム変更" aria-label="ゲーム変更"><span class="tabIcon" aria-hidden="true">🪄</span><span class="tabName" aria-hidden="true">つくる</span></button>
+    <button type="button" data-tab="history" title="履歴" aria-label="履歴"><span class="tabIcon" aria-hidden="true">🕘</span><span class="tabName" aria-hidden="true">れきし</span></button>
+    <button type="button" data-tab="settings" title="設定" aria-label="設定"><span class="tabIcon" aria-hidden="true">⚙️</span><span class="tabName" aria-hidden="true">せってい</span></button>
   </nav>
 
   <!-- ゲーム開始: 選んでいる版を遊ぶ -->
   <section id="playView" class="view" data-screen="studio.play">
     <div class="bar">
       <span id="playing"></span>
-      <button type="button" id="restart">↻ 最初から</button>
+      <button type="button" id="restart" class="iconBtn" title="最初から" aria-label="最初から">↻</button>
     </div>
     <p id="stageWarn" class="error stageWarn" role="alert" hidden>ゲームが動き出しません。このページを配ったサイトの決まり（CSP）が、ゲームの中の script を止めている見込みです。GitHub Pages か手元のサーバー（python3 -m http.server）で開くと動きます。</p>
     <iframe id="stage" title="ゲーム" sandbox="allow-scripts"></iframe>
@@ -47,21 +48,24 @@
         </svg>
         <span class="ringIcon">🔒</span>
       </div>
-      <p class="lockTitle">ロック中</p>
-      <p class="lockLeft">あと <b id="lockClock"></b></p>
+      <p class="lockLeft">⏳ <b id="lockClock"></b></p>
       <p class="note" id="lockUntilText"></p>
-      <button type="button" id="quizStart" class="big">🎓 10 問テストで早く解く</button>
-      <p class="note">当たった 1 問ごとに、ロックの長さの 1/10 だけ早く明けます。10 問とも正解なら、すぐ解除。</p>
-      <p class="note">むずかしさは点に合わせて変わります。1・5・15・25…回目のテストのあとは、API キーがあれば、点の数字だけ（問題文・答えの文は送らない）を安いモデル（ハイク）へ送って見立ててもらいます。使った分は予算に数えます。</p>
-      <p class="note" id="quizPast"></p>
+      <button type="button" id="quizStart" class="big" title="10 問テストで早く解く">🎓 10 問テスト</button>
+      <!-- 決まりは絵の式で（#47）: 1 問当たる → ロックの長さの 1/10 だけ短く、10 問とも → すぐ解除。点の数字を AI に送ることは設定の注意書きに -->
+      <p class="lockRule" title="当たった 1 問ごとに、ロックの長さの 1/10 だけ早く明けます。10 問とも正解なら、すぐ解除。">
+        <span>✅ → ⏱ −<b id="lockPerQ"></b></span><span>✅×10 → 🔓</span>
+      </p>
+      <p class="quizPast" id="quizPast"></p>
     </div>
 
     <form id="askForm">
-      <label class="field">指示
-        <textarea id="instruction" rows="4" maxlength="4000" placeholder="例: 障害物にカラスを足して、空を飛んでくるようにして（🎤 キーボードのマイクで声でも入れられます）"></textarea>
-      </label>
+      <!-- 指示（#47 で見出しの字を外し、💬 の絵と例だけに。名前は aria-label） -->
+      <div class="ask">
+        <span class="askIcon" aria-hidden="true">💬</span>
+        <textarea id="instruction" rows="4" maxlength="4000" aria-label="指示" placeholder="例: カラスを足して、空から飛んでこさせて 🎤"></textarea>
+      </div>
       <div class="row sendRow">
-        <button type="submit" id="send">AI に送る</button>
+        <button type="submit" id="send" title="AI に送る" aria-label="AI に送る">🚀 送る</button>
         <!-- 作り変えられる回数: アイコンと数だけ。くわしくは title に -->
         <span class="chip" id="leftCount"><span class="chipIcon" aria-hidden="true">🔨</span><span id="leftDots" class="leftDots" aria-hidden="true"></span><span>あと <b id="leftNum"></b> 回</span></span>
       </div>
@@ -69,8 +73,8 @@
       <p class="error" id="askError" role="alert"></p>
 
       <!-- 頼む相手（Issue #44）: Claude の 3 つのモデルを人にしたキャラから選ぶ。押すとすぐ端末に保存する -->
-      <p class="field">誰に頼む？</p>
-      <div class="crew" id="crew" role="radiogroup" aria-label="頼むモデル">
+      <!-- 頼む相手（#47 で「誰に頼む？」の字と役の説明を外し、💰＝値段・⚡＝速さの絵に。役と説明は title） -->
+      <div class="crew" id="crew" role="radiogroup" aria-label="誰に頼む？">
         <button type="button" class="persona" data-model="claude-haiku-5-5" role="radio">
           <svg viewBox="0 0 64 64" aria-hidden="true">
             <circle cx="32" cy="32" r="31" fill="#cfe8ff"/>
@@ -82,7 +86,7 @@
             <circle cx="21" cy="45" r="2.5" fill="#ffb3b3"/><circle cx="43" cy="45" r="2.5" fill="#ffb3b3"/>
             <path d="M28 46 Q32 50 36 46" fill="none" stroke="#2b2118" stroke-width="1.8" stroke-linecap="round"/>
           </svg>
-          <b>ハイク</b><span class="role">すばやい見習い</span><span class="tip">安くて速い。小さな直し向き</span>
+          <b>ハイク</b><span class="price" aria-label="値段 安い">💰</span><span class="speed" aria-hidden="true">⚡⚡⚡</span>
         </button>
         <button type="button" class="persona" data-model="claude-sonnet-5-5" role="radio">
           <svg viewBox="0 0 64 64" aria-hidden="true">
@@ -95,7 +99,7 @@
             <path d="M27 45 Q32 49 37 45" fill="none" stroke="#2b2118" stroke-width="1.8" stroke-linecap="round"/>
             <text x="47" y="20" font-size="13" fill="#1f7a3a">♪</text>
           </svg>
-          <b>ソネット</b><span class="role">頼れる職人</span><span class="tip">出来と値段のつり合い（既定）</span>
+          <b>ソネット</b><span class="price" aria-label="値段 ふつう">💰💰</span><span class="speed" aria-hidden="true">⚡⚡</span>
         </button>
         <button type="button" class="persona" data-model="claude-opus-5-5" role="radio">
           <svg viewBox="0 0 64 64" aria-hidden="true">
@@ -110,12 +114,11 @@
             <circle cx="26" cy="37" r="1.4" fill="#2b2118"/><circle cx="38" cy="37" r="1.4" fill="#2b2118"/>
             <path d="M28 47 Q32 50 36 47" fill="none" stroke="#8a7a9a" stroke-width="1.6" stroke-linecap="round"/>
           </svg>
-          <b>オーパス</b><span class="role">物知りの博士</span><span class="tip">大きな作り変えも丁寧。高い</span>
+          <b>オーパス</b><span class="price" aria-label="値段 高い">💰💰💰</span><span class="speed" aria-hidden="true">⚡</span>
         </button>
       </div>
-      <p class="note">今頼む相手: <b id="modelName"></b></p>
       <details class="moreModel" id="moreModel">
-        <summary>ほかのモデルを使う（Fable など）</summary>
+        <summary title="ほかのモデルを使う（Fable など）" aria-label="ほかのモデルを使う（Fable など）">⋯ <span id="modelName"></span></summary>
         <label class="field">モデル
           <select id="model"></select>
         </label>
@@ -160,10 +163,11 @@
       </div>
     </form>
 
-    <h2>遊ぶ版を切り替える</h2>
-    <div class="row">
-      <select id="pick" aria-label="遊ぶ版"></select>
-      <button type="button" id="usePick">この版で遊ぶ</button>
+    <!-- 遊ぶ版を切り替える（#47 で見出しを外し、🎮 の絵と ▶ だけに） -->
+    <div class="row pickRow">
+      <span class="rowIcon" aria-hidden="true">🎮</span>
+      <select id="pick" aria-label="遊ぶ版を切り替える"></select>
+      <button type="button" id="usePick" class="iconBtn" title="この版で遊ぶ" aria-label="この版で遊ぶ">▶</button>
     </div>
 
     <!-- 予算の欄（Issue #45。#44 の返事でアイコンと数だけにした）: 残りと上限、棒。くわしくは title に -->
@@ -172,7 +176,7 @@
       <div class="budgetMain">
         <div class="budgetNums"><span>残り <b id="budgetLeft"></b></span><span class="budgetCap">/ <span id="budgetCap"></span></span></div>
         <div class="budgetTrack" aria-hidden="true"><div class="budgetBar" id="budgetBar"></div></div>
-        <p class="error" id="budgetOver" hidden>予算切れ（⚙ 設定で上限を変える）</p>
+        <p class="error" id="budgetOver" hidden>🚫 予算切れ</p>
       </div>
     </div>
   </section>
@@ -198,46 +202,45 @@
       </div>
       <p class="note" id="levelText"></p>
       <p class="note" id="aiText" aria-live="polite"></p>
-      <h2 id="explainHead" hidden>まちがえた問題の解説</h2>
-      <div class="row" id="explainTools" hidden>
-        <button type="button" id="readAll">🔊 解説を順に全部読む</button>
-        <button type="button" id="readStop">■ 止める</button>
+      <!-- まちがえた問題の解説（#47 で見出しとボタンを絵に。名前は title と aria-label） -->
+      <div class="row explainBar" id="explainTools" hidden>
+        <h2 id="explainHead" hidden title="まちがえた問題の解説">❌ → ⭕</h2>
+        <button type="button" id="readAll" class="iconBtn" title="解説を順に全部読む" aria-label="解説を順に全部読む">🔊</button>
+        <button type="button" id="readStop" class="iconBtn" title="止める" aria-label="止める">■</button>
       </div>
       <p class="note" id="voiceMsg"></p>
       <ol id="explainList" class="explain"></ol>
       <div class="row">
-        <button type="button" id="quizAgain">もう一度テスト</button>
-        <button type="button" id="quizBack">ゲーム変更へ戻る</button>
+        <button type="button" id="quizAgain" class="iconBtn" title="もう一度テスト" aria-label="もう一度テスト">🔁 🎓</button>
+        <button type="button" id="quizBack" class="iconBtn" title="ゲーム変更へ戻る" aria-label="ゲーム変更へ戻る">↩ 🪄</button>
       </div>
     </div>
   </section>
 
   <!-- 履歴: 過去の変更とそのときの指示・モデル -->
   <section id="historyView" class="view page" data-screen="studio.history" hidden>
-    <h2>履歴</h2>
     <ol id="historyList" class="history" reversed></ol>
   </section>
 
-  <!-- 設定: API キー・ロック・初期化（モデルはゲーム変更で選ぶ。Issue #44） -->
+  <!-- 設定: API キー・初期化（モデルはゲーム変更で選ぶ。Issue #44。#47 で見出しとボタンを絵に。名前は title と aria-label） -->
   <section id="settingsView" class="view page" data-screen="studio.settings" hidden>
-    <h2>設定</h2>
     <form id="settingsForm">
-      <label class="field">Claude の API キー
-        <input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
-      </label>
+      <div class="ask">
+        <span class="askIcon" aria-hidden="true">🔑</span>
+        <input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Claude の API キー（sk-ant-…）" aria-label="Claude の API キー">
+      </div>
       <p class="note" id="keyHint"></p>
       <div class="row">
-        <button type="submit">保存する</button>
-        <button type="button" id="forgetKey" class="danger">API キーを消す</button>
+        <button type="submit" title="保存する" aria-label="保存する">💾 保存</button>
+        <button type="button" id="forgetKey" class="danger" title="API キーを消す" aria-label="API キーを消す">🗑 🔑</button>
       </div>
       <p class="note" id="settingsMsg" aria-live="polite"></p>
       <p class="error" id="settingsError" role="alert"></p>
     </form>
-    <p class="note">キーはこの端末にだけ置き、Anthropic へ送るときだけ使います。送るのは指示の文と、作り変えるときは元のゲームの HTML。💰 の予算はこの端末で数えた概算です。</p>
+    <p class="note">🔒 キーはこの端末にだけ置き、Anthropic へ送るときだけ使います。送るのは指示の文と、作り変えるときは元のゲームの HTML。10 問テストの 1・5・15・25…回目のあとは、点の数字だけ（問題文・答えの文は送らない）をハイクへ送ってむずかしさを見立ててもらいます。💰 の予算はこの端末で数えた概算です。</p>
 
-    <h2>初期化</h2>
-    <div class="row">
-      <button type="button" id="resetAll" class="danger">全部消して初期化する</button>
+    <div class="row resetRow">
+      <button type="button" id="resetAll" class="danger" title="全部消して初期化する" aria-label="全部消して初期化する">🗑 全部消す</button>
     </div>
   </section>
 

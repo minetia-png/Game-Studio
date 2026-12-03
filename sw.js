@@ -3,7 +3,7 @@
 // 出すのは取り置きを先に（つながらない所でもすぐ開く）。裏で新しいものを取り、次に開いたときから使う。
 // FILES や中身を変えたら VERSION を上げる（古い取り置きを消して、新しいものを取り直す）。
 "use strict";
-const VERSION = "crypto_lab_game-v13";
+const VERSION = "crypto_lab_game-v14";
 const FILES = ["./", "index.html", "core.js", "quiz.js", "base_game.js", "app.js", "style.css", "manifest.webmanifest", "icon.svg"];
 
 self.addEventListener("install", (e) => {
