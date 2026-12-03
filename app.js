@@ -25,6 +25,10 @@
         };
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
+        req.onblocked = () => reject(new Error("IndexedDB が開けません（ほかのタブが使っています）"));
+        // iPhone の Safari では、open の返事が来ないまま止まることがある。待ち続けると起動しない（ゲームも出ない）ので、
+        // 4 秒で見切って、開いている間だけ覚える形で動かす（#38 の返事「iPhone の Safari では動かない」）。
+        setTimeout(() => reject(new Error("IndexedDB の返事がありません")), 4000);
       }).catch((e) => { memOnly = true; throw e; });
     }
     return dbp;
@@ -155,7 +159,9 @@
       sel.appendChild(o);
     }
     sel.value = String(currentN);
-    $("baseName").textContent = C.versionLabel(current());
+    // 作り方の絵の札は「版 n」だけ。くわしい名前は title に（#44 の返事）
+    $("baseName").textContent = "版 " + current().n;
+    $("baseName").parentElement.parentElement.title = "今遊んでいる版を作り変える（" + C.versionLabel(current()) + "）";
     $("askError").textContent = "";
     fillModel();
     fillLock();
