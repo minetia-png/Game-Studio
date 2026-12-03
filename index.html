@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<!-- 通信先は Anthropic の API だけ（connect-src）。ゲームの中身は srcdoc の iframe なので、このページの決まりを受け継ぐ。
+     AI が書くゲームはインラインの script・style なので、'unsafe-inline' を許す（中身は allow-same-origin なしの sandbox で隔てる）。 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://api.anthropic.com; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#5e3a17">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ゲーム工房">
+<meta name="referrer" content="no-referrer">
+<title>ゲーム工房</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <nav class="tabs" data-screen="studio.tabs">
+    <button type="button" data-tab="play" class="on">▶ ゲーム開始</button>
+    <button type="button" data-tab="change">✎ ゲーム変更</button>
+    <button type="button" data-tab="history">🕘 履歴</button>
+    <button type="button" data-tab="settings">⚙ 設定</button>
+  </nav>
+
+  <!-- ゲーム開始: 選んでいる版を遊ぶ -->
+  <section id="playView" class="view" data-screen="studio.play">
+    <div class="bar">
+      <span id="playing"></span>
+      <button type="button" id="restart">↻ 最初から</button>
+    </div>
+    <iframe id="stage" title="ゲーム" sandbox="allow-scripts"></iframe>
+  </section>
+
+  <!-- ゲーム変更: AI に作り変えを頼む・遊ぶ版を切り替える -->
+  <section id="changeView" class="view page" data-screen="studio.change" hidden>
+    <h2>遊ぶ版を切り替える</h2>
+    <div class="row">
+      <select id="pick" aria-label="遊ぶ版"></select>
+      <button type="button" id="usePick">この版で遊ぶ</button>
+    </div>
+
+    <!-- ロックの欄（Issue #41）: 作り変えの回数が上限に着いたら、明けるまでの残りと 10 問テストの入口 -->
+    <div id="lockPanel" class="lock" hidden>
+      <div class="ringWrap">
+        <svg class="ring" viewBox="0 0 120 120" aria-hidden="true">
+          <circle class="track" cx="60" cy="60" r="52"></circle>
+          <circle class="prog" id="ringProg" cx="60" cy="60" r="52"></circle>
+        </svg>
+        <span class="ringIcon">🔒</span>
+      </div>
+      <p class="lockTitle">ロック中</p>
+      <p class="lockLeft">あと <b id="lockClock"></b></p>
+      <p class="note" id="lockUntilText"></p>
+      <button type="button" id="quizStart" class="big">🎓 10 問テストで早く解く</button>
+      <p class="note">当たった 1 問ごとに、ロックの長さの 1/10 だけ早く明けます。10 問とも正解なら、すぐ解除。</p>
+      <p class="note">むずかしさは点に合わせて変わります。1・5・15・25…回目のテストのあとは、API キーがあれば、点の数字だけ（問題文・答えの文は送らない）を安いモデル（ハイク）へ送って見立ててもらいます。使った分は予算に数えます。</p>
+      <p class="note" id="quizPast"></p>
+    </div>
+
+    <h2>AI に作り変えを頼む</h2>
+    <!-- 予算の欄（Issue #45）: 使った金額の概算と残り。上限に着いたら送れない -->
+    <div id="budgetPanel" class="budget" data-screen="studio.budget">
+      <div class="budgetNums">
+        <span>使った予算 <b id="budgetUsed"></b></span>
+        <span>残り予算 <b id="budgetLeft"></b></span>
+      </div>
+      <div class="budgetTrack" aria-hidden="true"><div class="budgetBar" id="budgetBar"></div></div>
+      <p class="note">上限 <span id="budgetCap"></span>・数えた回数 <span id="budgetCalls"></span>。AI の返事に付く使ったトークン数から、この端末で数えた概算です（本当の請求は Anthropic の Console で見てください）。</p>
+      <p class="error" id="budgetOver" hidden>予算の上限に着いたので、AI に送るのを止めています。上限は「⚙ 設定」で変えられます。</p>
+    </div>
+    <p class="note" id="leftCount"></p>
+    <form id="askForm">
+      <fieldset>
+        <legend>作り方</legend>
+        <label><input type="radio" name="mode" value="change" checked> 今遊んでいる版を作り変える（<span id="baseName"></span>）</label>
+        <label><input type="radio" name="mode" value="new"> 新しいゲームを作る（今のゲームを元にしない）</label>
+      </fieldset>
+      <label class="field">指示
+        <textarea id="instruction" rows="5" maxlength="4000" placeholder="例: 障害物にカラスを足して、空を飛んでくるようにして"></textarea>
+      </label>
+      <p class="note">🎤 声で入れるときは、スマホのキーボードのマイクのボタン（音声入力）を押して話してください。</p>
+
+      <!-- 頼む相手（Issue #44）: Claude の 3 つのモデルを人にしたキャラから選ぶ。押すとすぐ端末に保存する -->
+      <p class="field">誰に頼む？</p>
+      <div class="crew" id="crew" role="radiogroup" aria-label="頼むモデル">
+        <button type="button" class="persona" data-model="claude-haiku-5-5" role="radio">
+          <svg viewBox="0 0 64 64" aria-hidden="true">
+            <circle cx="32" cy="32" r="31" fill="#cfe8ff"/>
+            <circle cx="32" cy="39" r="16" fill="#ffe0bd"/>
+            <path d="M16 36 Q17 21 32 21 Q47 21 48 36 Q43 28 32 28 Q21 28 16 36Z" fill="#3a6fb0"/>
+            <path d="M34 7 L27 19 H32 L29 27 L39 15 H34 L37 7Z" fill="#f5c518" stroke="#b8860b" stroke-width="1"/>
+            <circle cx="26" cy="39" r="2.8" fill="#2b2118"/><circle cx="38" cy="39" r="2.8" fill="#2b2118"/>
+            <circle cx="27" cy="38" r="1" fill="#fff"/><circle cx="39" cy="38" r="1" fill="#fff"/>
+            <circle cx="21" cy="45" r="2.5" fill="#ffb3b3"/><circle cx="43" cy="45" r="2.5" fill="#ffb3b3"/>
+            <path d="M28 46 Q32 50 36 46" fill="none" stroke="#2b2118" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+          <b>ハイク</b><span class="role">すばやい見習い</span><span class="tip">安くて速い。小さな直し向き</span>
+        </button>
+        <button type="button" class="persona" data-model="claude-sonnet-5-5" role="radio">
+          <svg viewBox="0 0 64 64" aria-hidden="true">
+            <circle cx="32" cy="32" r="31" fill="#d7f0d9"/>
+            <circle cx="32" cy="38" r="17" fill="#f6d2ae"/>
+            <path d="M15 38 Q15 22 32 22 Q49 22 49 38 Q46 29 32 29 Q18 29 15 38Z" fill="#7a4a24"/>
+            <ellipse cx="29" cy="21" rx="16" ry="6" fill="#c0392b"/><circle cx="30" cy="14.5" r="2.2" fill="#c0392b"/>
+            <path d="M23 38 Q26 35 29 38" fill="none" stroke="#2b2118" stroke-width="2" stroke-linecap="round"/>
+            <path d="M35 38 Q38 35 41 38" fill="none" stroke="#2b2118" stroke-width="2" stroke-linecap="round"/>
+            <path d="M27 45 Q32 49 37 45" fill="none" stroke="#2b2118" stroke-width="1.8" stroke-linecap="round"/>
+            <text x="47" y="20" font-size="13" fill="#1f7a3a">♪</text>
+          </svg>
+          <b>ソネット</b><span class="role">頼れる職人</span><span class="tip">出来と値段のつり合い（既定）</span>
+        </button>
+        <button type="button" class="persona" data-model="claude-opus-5-5" role="radio">
+          <svg viewBox="0 0 64 64" aria-hidden="true">
+            <circle cx="32" cy="32" r="31" fill="#e6dcf7"/>
+            <circle cx="32" cy="38" r="16" fill="#f3d3b5"/>
+            <path d="M17 40 Q18 58 32 60 Q46 58 47 40 Q41 50 32 50 Q23 50 17 40Z" fill="#fff" stroke="#cfc6dd"/>
+            <path d="M14 27 L32 3 L50 27Z" fill="#6a4bc4"/>
+            <text x="27" y="22" font-size="10" fill="#f5c518">★</text>
+            <circle cx="26" cy="37" r="4.5" fill="none" stroke="#2b2118" stroke-width="1.6"/>
+            <circle cx="38" cy="37" r="4.5" fill="none" stroke="#2b2118" stroke-width="1.6"/>
+            <path d="M30.5 37 H33.5" stroke="#2b2118" stroke-width="1.6"/>
+            <circle cx="26" cy="37" r="1.4" fill="#2b2118"/><circle cx="38" cy="37" r="1.4" fill="#2b2118"/>
+            <path d="M28 47 Q32 50 36 47" fill="none" stroke="#8a7a9a" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+          <b>オーパス</b><span class="role">物知りの博士</span><span class="tip">大きな作り変えも丁寧。高い</span>
+        </button>
+      </div>
+      <p class="note">今頼む相手: <b id="modelName"></b></p>
+      <details class="moreModel" id="moreModel">
+        <summary>ほかのモデルを使う（Fable など）</summary>
+        <label class="field">モデル
+          <select id="model"></select>
+        </label>
+        <label class="field" id="otherWrap" hidden>モデルの名前（その他）
+          <input id="otherModel" type="text" autocomplete="off" spellcheck="false" placeholder="claude-…">
+        </label>
+        <p class="error" id="modelError" role="alert"></p>
+      </details>
+      <div class="row">
+        <button type="submit" id="send">AI に送る</button>
+      </div>
+      <p class="note" id="status" aria-live="polite"></p>
+      <p class="error" id="askError" role="alert"></p>
+    </form>
+    <p class="note">送ると、元のゲームの HTML（新しく作るときは送らない）と指示の文が、この端末から Anthropic の API へ直接送られます。払いは設定の API キーに付きます。できたゲームは新しい版として残り、前の版は消えません。</p>
+  </section>
+
+  <!-- 10 問テスト（Issue #41）: ロック中に 1 問ずつ出し、最後に採点・ロックを縮める・まちがえた問題の解説 -->
+  <section id="quizView" class="view page" data-screen="studio.quiz" hidden>
+    <div id="quizAsk"></div>
+    <div id="quizResult" hidden>
+      <p class="scoreLine"><b id="scoreNum">0</b><span> / 10 点</span></p>
+      <p class="scoreMsg" id="scoreMsg"></p>
+      <div class="cutRow" id="cutRow" hidden>
+        <div class="ringWrap small">
+          <svg class="ring" viewBox="0 0 120 120" aria-hidden="true">
+            <circle class="track" cx="60" cy="60" r="52"></circle>
+            <circle class="prog" id="quizRing" cx="60" cy="60" r="52"></circle>
+          </svg>
+          <span class="ringIcon" id="quizRingIcon">🔒</span>
+        </div>
+        <div>
+          <p class="cut" id="cutText"></p>
+          <p class="note" id="cutLeft"></p>
+        </div>
+      </div>
+      <p class="note" id="levelText"></p>
+      <p class="note" id="aiText" aria-live="polite"></p>
+      <h2 id="explainHead" hidden>まちがえた問題の解説</h2>
+      <div class="row" id="explainTools" hidden>
+        <button type="button" id="readAll">🔊 解説を順に全部読む</button>
+        <button type="button" id="readStop">■ 止める</button>
+      </div>
+      <p class="note" id="voiceMsg"></p>
+      <ol id="explainList" class="explain"></ol>
+      <div class="row">
+        <button type="button" id="quizAgain">もう一度テスト</button>
+        <button type="button" id="quizBack">ゲーム変更へ戻る</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 履歴: 過去の変更とそのときの指示・モデル -->
+  <section id="historyView" class="view page" data-screen="studio.history" hidden>
+    <h2>履歴</h2>
+    <ol id="historyList" class="history" reversed></ol>
+  </section>
+
+  <!-- 設定: API キー・ロック・初期化（モデルはゲーム変更で選ぶ。Issue #44） -->
+  <section id="settingsView" class="view page" data-screen="studio.settings" hidden>
+    <h2>設定</h2>
+    <form id="settingsForm">
+      <label class="field">Claude の API キー
+        <input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
+      </label>
+      <p class="note" id="keyHint"></p>
+      <p class="note">モデル（頼む相手）は「✎ ゲーム変更」で選びます。</p>
+      <div class="row two">
+        <label class="field">何回作り変えたらロック
+          <input id="limit" type="number" min="1" max="100" step="1" inputmode="numeric">
+        </label>
+        <label class="field">ロックの長さ（分）
+          <input id="lockMin" type="number" min="1" max="1440" step="1" inputmode="numeric">
+        </label>
+      </div>
+      <p class="note" id="limitHint"></p>
+      <label class="field">予算の上限（ドル。既定は 50）
+        <input id="budget" type="number" min="1" max="10000" step="any" inputmode="decimal">
+      </label>
+      <p class="note" id="budgetHint"></p>
+      <div class="row">
+        <button type="submit">保存する</button>
+        <button type="button" id="forgetKey" class="danger">API キーを消す</button>
+      </div>
+      <p class="note" id="settingsMsg" aria-live="polite"></p>
+      <p class="error" id="settingsError" role="alert"></p>
+    </form>
+    <p class="note">API キーは、この端末のこのブラウザの置き場（IndexedDB）にだけ置き、Anthropic の API へこの端末から直接送るときにだけ使います。ほかへは送りません（このページは、通信先を Anthropic の API だけに絞っています）。月額のプラン（サブスク）では使えません（API は使った分の払いです）。人と共有する端末では使わないでください。</p>
+
+    <h2>壊れたとき</h2>
+    <div class="row">
+      <button type="button" id="resetPlay">遊ぶ版を土台（版 0）に戻す</button>
+    </div>
+    <p class="note">作ったゲームが動かないときに。履歴とキーは残ります。</p>
+    <div class="row">
+      <button type="button" id="resetAll" class="danger">全部消して初期化する</button>
+    </div>
+    <p class="note">API キー・モデル・作ったゲームの履歴を、この端末から全部消して、はじめの状態に戻します。元に戻せません。使った予算の概算は消しません（上限が効かなくならないように）。</p>
+  </section>
+
+  <!-- ロックする・解けるときの演出（Issue #41）。タップで閉じる -->
+  <div id="fx" class="fx" hidden>
+    <div class="fxBox">
+      <svg class="padlock" viewBox="0 0 100 120" aria-hidden="true">
+        <path class="shackle" d="M30 56 V36 a20 20 0 0 1 40 0 V56"></path>
+        <rect class="lbody" x="16" y="52" width="68" height="58" rx="12"></rect>
+        <circle class="hole" cx="50" cy="76" r="7"></circle>
+        <rect class="hole" x="47" y="78" width="6" height="16" rx="3"></rect>
+      </svg>
+      <p class="fxTitle" id="fxTitle"></p>
+      <p class="fxText" id="fxText"></p>
+      <div id="fxSparks"></div>
+    </div>
+  </div>
+
+  <script src="core.js"></script>
+  <script src="quiz.js"></script>
+  <script src="base_game.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+{
+  "name": "ゲーム工房（crypto_lab）",
+  "short_name": "ゲーム工房",
+  "description": "Claude に指示して、手元でゲームを作り変える app。入れたあとは通信なしで遊べる",
+  "lang": "ja",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#fbf6ee",
+  "theme_color": "#5e3a17",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

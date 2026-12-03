@@ -1,0 +1,783 @@
+// ゲーム工房（Issue #38）の画面。決まりは core.js（window.CL_GAME）、土台のゲームは base_game.js（window.CL_GAME_BASE）。
+// 設定（API キーを含む）・遊ぶ版・履歴は、この端末のブラウザの IndexedDB（crypto_lab_game）にだけ置く。
+// AI へはこのブラウザから Anthropic の API へ直接送る。ゲームは sandbox の iframe（allow-same-origin なし）の srcdoc で出す。
+"use strict";
+(function () {
+  const C = window.CL_GAME;
+  const Q = window.CL_QUIZ;   // 10 問テスト（Issue #41）
+  const BASE = window.CL_GAME_BASE;
+  const $ = (id) => document.getElementById(id);
+  const BASE_VERSION = { n: 0, at: "", model: "", mode: "base", from: null, instruction: "", note: "", html: BASE };
+
+  // ---- IndexedDB（kv: settings・current、versions: 版）。開けないときは開いている間だけ覚える ----
+  let dbp = null;
+  const mem = { kv: new Map(), versions: new Map() };
+  let memOnly = false;
+  function db() {
+    if (!dbp) {
+      dbp = new Promise((resolve, reject) => {
+        if (!window.indexedDB) { reject(new Error("IndexedDB がありません")); return; }
+        const req = indexedDB.open("crypto_lab_game", 1);
+        req.onupgradeneeded = () => {
+          const d = req.result;
+          if (!d.objectStoreNames.contains("kv")) d.createObjectStore("kv");
+          if (!d.objectStoreNames.contains("versions")) d.createObjectStore("versions", { keyPath: "n" });
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      }).catch((e) => { memOnly = true; throw e; });
+    }
+    return dbp;
+  }
+  async function tx(store, mode, fn) {
+    let d;
+    try { d = await db(); } catch (e) { return null; }
+    return new Promise((resolve, reject) => {
+      const t = d.transaction(store, mode);
+      const r = fn(t.objectStore(store));
+      t.oncomplete = () => resolve(r && "result" in r ? r.result : undefined);
+      t.onerror = () => reject(t.error);
+      t.onabort = () => reject(t.error);
+    });
+  }
+  async function kvGet(k) {
+    const v = await tx("kv", "readonly", (s) => s.get(k));
+    return memOnly ? mem.kv.get(k) : v;
+  }
+  async function kvPut(k, v) {
+    mem.kv.set(k, v);
+    await tx("kv", "readwrite", (s) => s.put(v, k));
+  }
+  async function allVersions() {
+    const list = await tx("versions", "readonly", (s) => s.getAll());
+    return (memOnly ? [...mem.versions.values()] : list || []).sort((a, b) => a.n - b.n);
+  }
+  async function putVersion(v) {
+    mem.versions.set(v.n, v);
+    await tx("versions", "readwrite", (s) => s.put(v));
+  }
+  async function clearAll() {
+    mem.kv.clear();
+    mem.versions.clear();
+    await tx("kv", "readwrite", (s) => s.clear());
+    await tx("versions", "readwrite", (s) => s.clear());
+  }
+
+  // ---- 状態 ----
+  const DEFAULT_SETTINGS = { apiKey: "", model: C.DEFAULT_MODEL, limit: C.DEFAULT_LIMIT, lockMin: C.DEFAULT_LOCK_MIN, budget: C.DEFAULT_BUDGET };
+  let settings = { ...DEFAULT_SETTINGS };
+  let versions = [];
+  let currentN = 0;
+  let lockState = C.normLock(null);     // kv "lock"（作り変えの回数とロック。Issue #41）
+  let spend = C.normSpend(null);        // kv "spend"（使った金額の概算。Issue #45。初期化でも消さない）
+  let quizState = Q.normState(null);    // kv "quiz"（むずかしさ・最近出した問題・点の履歴）
+
+  const byN = (n) => (n === 0 ? BASE_VERSION : versions.find((v) => v.n === n));
+  const current = () => byN(currentN) || BASE_VERSION;
+
+  async function load() {
+    const s = await kvGet("settings");
+    settings = {
+      apiKey: (s && s.apiKey) || "",
+      model: (s && C.validModel(s.model) && s.model) || C.DEFAULT_MODEL,
+      limit: s && C.validLimit(s.limit) ? s.limit : C.DEFAULT_LIMIT,
+      lockMin: s && C.validLockMin(s.lockMin) ? s.lockMin : C.DEFAULT_LOCK_MIN,
+      budget: s && C.validBudget(s.budget) ? s.budget : C.DEFAULT_BUDGET
+    };
+    spend = C.normSpend(await kvGet("spend"));
+    versions = await allVersions();
+    const n = await kvGet("current");
+    currentN = Number.isInteger(n) && byN(n) ? n : 0;
+    lockState = C.normLock(await kvGet("lock"));
+    quizState = Q.normState(await kvGet("quiz"));
+  }
+
+  // ---- 画面の切り替え（quiz はタブのボタンを持たず、ロックの欄から入る） ----
+  const TABS = ["play", "change", "history", "settings", "quiz"];
+  let shownTab = "play";
+  function show(tab) {
+    shownTab = tab;
+    for (const t of TABS) $(t + "View").hidden = t !== tab;
+    for (const b of document.querySelectorAll("[data-tab]")) b.classList.toggle("on", b.dataset.tab === tab);
+    if (tab !== "quiz") { quiz = null; voice.stop(); }
+    if (tab === "play") startGame();
+    else $("stage").srcdoc = "";   // 裏でゲームを動かし続けない
+    if (tab === "change") fillChange();
+    if (tab === "history") fillHistory();
+    if (tab === "settings") fillSettings();
+  }
+  for (const b of document.querySelectorAll("[data-tab]")) b.addEventListener("click", () => show(b.dataset.tab));
+
+  // ---- ゲーム開始 ----
+  function modelText(v) {
+    return v.n === 0 ? "はじめから入っているゲーム" : C.modelLabel(v.model) + "が作った";
+  }
+  function startGame() {
+    const v = current();
+    $("playing").textContent = C.versionLabel(v) + "（" + modelText(v) + "）";
+    $("stage").srcdoc = v.html;
+    setTimeout(() => { try { $("stage").focus(); } catch (e) { /* 何もしない */ } }, 50);
+  }
+  $("restart").addEventListener("click", startGame);
+
+  async function setCurrent(n) {
+    currentN = n;
+    await kvPut("current", n);
+  }
+
+  // ---- ゲーム変更 ----
+  function fillChange() {
+    const sel = $("pick");
+    sel.textContent = "";
+    for (const v of [BASE_VERSION].concat(versions).reverse()) {
+      const o = document.createElement("option");
+      o.value = String(v.n);
+      o.textContent = C.versionLabel(v) + (v.n === currentN ? "（遊んでいる版）" : "");
+      sel.appendChild(o);
+    }
+    sel.value = String(currentN);
+    $("baseName").textContent = C.versionLabel(current());
+    $("askError").textContent = "";
+    fillModel();
+    fillLock();
+    fillBudget();
+  }
+
+  // ---- 予算の欄（Issue #45）: 使った金額の概算と残り。上限に着いたら送れない ----
+  function fillBudget() {
+    const b = C.budgetInfo(spend, settings.budget);
+    $("budgetUsed").textContent = C.usd(b.used);
+    $("budgetLeft").textContent = C.usd(b.left);
+    $("budgetCap").textContent = "$" + settings.budget;
+    $("budgetCalls").textContent = spend.calls + " 回";
+    const bar = $("budgetBar");
+    bar.style.width = (b.frac * 100).toFixed(1) + "%";
+    bar.classList.toggle("warn", b.frac >= 0.8);
+    $("budgetPanel").classList.toggle("over", b.over);
+    $("budgetOver").hidden = !b.over;
+  }
+  async function addCost(model, usage) {
+    spend = C.addSpend(spend, C.costOf(model, usage));
+    try { await kvPut("spend", spend); } catch (e) { /* 保存できなくても、開いている間は覚えている */ }
+    if (shownTab === "change") fillBudget();
+  }
+  $("usePick").addEventListener("click", async () => {
+    await setCurrent(Number($("pick").value));
+    show("play");
+  });
+
+  // ---- 頼む相手（Issue #44）: 3 人のキャラか「ほかのモデル」で選び、選んだらすぐ端末に保存する ----
+  function fillModel() {
+    const inCrew = C.CREW.some((c) => c.id === settings.model);
+    for (const b of document.querySelectorAll(".persona")) {
+      const on = b.dataset.model === settings.model;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-checked", on ? "true" : "false");
+    }
+    $("modelName").textContent = C.modelLabel(settings.model);
+    const sel = $("model");
+    sel.textContent = "";
+    for (const [id, label] of C.MODELS.concat([["__other", "その他（名前を書く）"]])) {
+      const o = document.createElement("option");
+      o.value = id;
+      o.textContent = id === "__other" ? label : label + " — " + id;
+      sel.appendChild(o);
+    }
+    const known = C.MODELS.some((m) => m[0] === settings.model);
+    sel.value = known ? settings.model : "__other";
+    $("otherModel").value = known ? "" : settings.model;
+    $("otherWrap").hidden = known;
+    $("modelError").textContent = "";
+    if (!inCrew) $("moreModel").open = true;   // 3 人以外を使っているときは開いておく
+  }
+  async function setModel(model) {
+    $("modelError").textContent = "";
+    if (!C.validModel(model)) { $("modelError").textContent = "モデルの名前は、英数字と - . _ だけで入れてください"; return; }
+    settings = { ...settings, model };
+    try { await kvPut("settings", settings); } catch (err) { $("modelError").textContent = "保存できませんでした: " + err; }
+    fillModel();
+  }
+  for (const b of document.querySelectorAll(".persona")) {
+    b.addEventListener("click", () => { sfx.wake(); sfx.tap(); $("moreModel").open = false; setModel(b.dataset.model); });
+  }
+  $("model").addEventListener("change", () => {
+    const v = $("model").value;
+    $("otherWrap").hidden = v !== "__other";
+    if (v !== "__other") setModel(v);
+    else $("otherModel").focus();
+  });
+  $("otherModel").addEventListener("change", () => setModel($("otherModel").value.trim()));
+  $("otherModel").addEventListener("keydown", (e) => {   // Enter で「AI に送る」が動かないように
+    if (e.key === "Enter") { e.preventDefault(); setModel($("otherModel").value.trim()); }
+  });
+
+  async function askAi(user, opt) {
+    const r = C.buildRequest(settings, user, opt);
+    let res;
+    try {
+      res = await fetch(r.url, { method: "POST", headers: r.headers, body: JSON.stringify(r.body), credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store" });
+    } catch (e) {
+      // 配ったサイトの決まり（CSP）が Anthropic への通信を許していないときも、ここに来る（ブラウザは理由を JS に教えない。#38 の返事）
+      throw new Error("AI に届きませんでした。ネットにつながっていないか、このページを配ったサイトの決まり（CSP）が Anthropic への通信を許していません: " + e.message);
+    }
+    const v = await res.json().catch(() => ({}));
+    // 返事に使ったトークン数が付いていれば、版が作れなかった回（途中で切れた・HTML が無い）でも払いは出るので数える（Issue #45）
+    if (res.ok && v.usage) await addCost(r.body.model, v.usage);
+    if (!res.ok) throw new Error("AI の返事がエラーでした（" + res.status + "）: " + ((v.error && v.error.message) || "（説明なし）"));
+    const text = C.readText(v);
+    if (!text.trim()) throw new Error("AI の返事に文がありませんでした");
+    return text;
+  }
+
+  let busy = false;
+  $("askForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    $("askError").textContent = "";
+    const instruction = $("instruction").value.trim();
+    const mode = document.querySelector('input[name="mode"]:checked').value;
+    if (!instruction) { $("askError").textContent = "指示を書いてください"; return; }
+    if (!settings.apiKey) { $("askError").textContent = "先に「⚙ 設定」で API キーを入れてください"; return; }
+    if (C.lockInfo(lockState, settings.limit, Date.now()).locked) { fillLock(); return; }
+    // 予算（Issue #45）: 使い切ったら送らない。この 1 回でかかりうるいちばん多い額が残りを超えるときも送らない
+    const userText = C.userMessage(mode, current().html, instruction);
+    const maxCost = C.maxCostOf(settings.model, userText);
+    const bud = C.budgetInfo(spend, settings.budget, maxCost);
+    if (bud.over || bud.wouldOver) {
+      fillBudget();
+      $("askError").textContent = bud.over
+        ? "予算の上限（$" + settings.budget + "）に着いたので、AI に送るのを止めています。上限は「⚙ 設定」で変えられます。"
+        : "残りの予算（" + C.usd(bud.left) + "）では足りないかもしれないので送りません（この 1 回で最大 " + C.usd(maxCost) + " ほどかかりえます）。安いモデル（ハイク）を選ぶか、上限を「⚙ 設定」で変えてください。";
+      return;
+    }
+    sfx.wake();   // 音は、押したときに鳴らす準備をしておく（ブラウザの決まり）
+    busy = true;
+    $("send").disabled = true;
+    const started = Date.now();
+    const tick = setInterval(() => {
+      $("status").textContent = "AI が作っています…（" + Math.round((Date.now() - started) / 1000) + " 秒。数分かかることがあります。この画面のまま待ってください）";
+    }, 1000);
+    $("status").textContent = "AI に送りました…";
+    try {
+      const from = current();
+      const model = settings.model;
+      const reply = C.splitReply(await askAi(userText));
+      const v = C.makeVersion(C.nextN(versions), {
+        at: new Date().toISOString(), model, mode, from: from.n, instruction, note: reply.note, html: reply.html
+      });
+      await putVersion(v);
+      versions.push(v);
+      await setCurrent(v.n);
+      $("instruction").value = "";
+      $("status").textContent = "";
+      // 作れた回数を数える。上限に着いたらロックして、その演出を出す（Issue #41）
+      const wasLocked = !!C.settleLock(lockState, Date.now()).lockUntil;
+      lockState = C.countChange(lockState, settings.limit, settings.lockMin, Date.now());
+      await kvPut("lock", lockState);
+      show("play");
+      if (lockState.lockUntil && !wasLocked) {
+        showFx("lock", "ロック！", settings.limit + " 回作り変えたので、" + settings.lockMin + " 分お休み。" +
+          hhmm(lockState.lockUntil) + " に解除。\n「✎ ゲーム変更」の 10 問テストで早く解けます。");
+      }
+    } catch (err) {
+      $("status").textContent = "";
+      $("askError").textContent = String(err.message || err);
+    } finally {
+      clearInterval(tick);
+      busy = false;
+      $("send").disabled = false;
+    }
+  });
+
+  // ---- 履歴 ----
+  function el(tag, cls, text) {
+    const x = document.createElement(tag);
+    if (cls) x.className = cls;
+    if (text !== undefined) x.textContent = text;
+    return x;
+  }
+  function fillHistory() {
+    const ol = $("historyList");
+    ol.textContent = "";
+    for (const v of [BASE_VERSION].concat(versions).reverse()) {
+      const li = el("li", v.n === currentN ? "item on" : "item");
+      const head = el("div", "head");
+      head.appendChild(el("b", "", "版 " + v.n));
+      if (v.at) head.appendChild(el("span", "when", new Date(v.at).toLocaleString("ja-JP")));
+      if (v.n === currentN) head.appendChild(el("span", "tag", "遊んでいる版"));
+      li.appendChild(head);
+      li.appendChild(el("div", "meta", C.originLabel(v) + (v.n ? "・モデル: " + C.modelLabel(v.model) : "")));
+      if (v.n === 0) {
+        li.appendChild(el("p", "inst", "うんこが右へ走り、タップでジャンプ。障害物をよけて便器に着くとゴール。"));
+      } else {
+        li.appendChild(el("p", "label", "指示"));
+        li.appendChild(el("p", "inst", v.instruction));
+        if (v.note) {
+          li.appendChild(el("p", "label", "AI のメモ"));
+          li.appendChild(el("p", "note", v.note));
+        }
+      }
+      const btn = el("button", "", "この版で遊ぶ");
+      btn.type = "button";
+      btn.addEventListener("click", async () => { await setCurrent(v.n); show("play"); });
+      li.appendChild(btn);
+      ol.appendChild(li);
+    }
+  }
+
+  // ---- 設定 ----
+  function fillSettings() {   // モデルはゲーム変更で選ぶ（Issue #44）
+    $("apiKey").value = "";
+    $("keyHint").textContent = settings.apiKey
+      ? "キーは保存済みです（…" + settings.apiKey.slice(-4) + "）。変えるときだけ入れてください（空のままなら前のキーを使います）。"
+      : "まだ入っていません。Anthropic の Console で作ったキーを入れてください。";
+    $("forgetKey").hidden = !settings.apiKey;
+    const locked = C.lockInfo(lockState, settings.limit, Date.now()).locked;
+    $("limit").value = String(settings.limit);
+    $("lockMin").value = String(settings.lockMin);
+    $("limit").disabled = locked;
+    $("lockMin").disabled = locked;
+    $("limitHint").textContent = locked
+      ? "ロック中は、回数とロックの長さを変えられません。"
+      : "AI が版を作れた回数を数えます（失敗した回は数えません）。上限に着くとロックし、明けたら 0 回から数え直します。";
+    $("budget").value = String(settings.budget);
+    $("budgetHint").textContent = "これまでに使った概算: " + C.usd(spend.usd) + "（" + spend.calls + " 回）。上限に着くと AI に送れなくなります。";
+    $("settingsMsg").textContent = memOnly ? "このブラウザでは端末に保存できません。ページを開いている間だけ覚えます。" : "";
+    $("settingsError").textContent = "";
+  }
+
+  $("settingsForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("settingsError").textContent = "";
+    const model = settings.model;
+    const apiKey = $("apiKey").value.trim() || settings.apiKey;
+    if (apiKey && !C.validKey(apiKey)) { $("settingsError").textContent = "API キーの形が違います（空白や日本語が入っていないか見てください）"; return; }
+    let limit = settings.limit, lockMin = settings.lockMin;
+    if (!C.lockInfo(lockState, settings.limit, Date.now()).locked) {   // ロック中は前の値のまま
+      limit = Number($("limit").value);
+      lockMin = Number($("lockMin").value);
+      if (!C.validLimit(limit)) { $("settingsError").textContent = "ロックまでの回数は、1 から 100 の整数で入れてください"; return; }
+      if (!C.validLockMin(lockMin)) { $("settingsError").textContent = "ロックの長さは、1 から 1440 分の整数で入れてください"; return; }
+    }
+    const budget = Number($("budget").value);
+    if (!C.validBudget(budget)) { $("settingsError").textContent = "予算の上限は、1 から 10000 ドルの数で入れてください"; return; }
+    settings = { apiKey, model, limit, lockMin, budget };
+    try {
+      await kvPut("settings", settings);
+      fillSettings();
+      $("settingsMsg").textContent = "保存しました。";
+    } catch (err) {
+      $("settingsError").textContent = "保存できませんでした: " + err;
+    }
+  });
+  $("forgetKey").addEventListener("click", async () => {
+    if (!confirm("API キーを、この端末から消しますか？（作ったゲームの履歴は残ります）")) return;
+    settings = { ...settings, apiKey: "" };
+    await kvPut("settings", settings);
+    fillSettings();
+    $("settingsMsg").textContent = "API キーを消しました。";
+  });
+  $("resetPlay").addEventListener("click", async () => {
+    await setCurrent(0);
+    $("settingsMsg").textContent = "遊ぶ版を土台（版 0）に戻しました。";
+  });
+  $("resetAll").addEventListener("click", async () => {
+    if (!confirm("API キー・モデル・作ったゲームの履歴・ロックとテストの記録を、この端末から全部消しますか？元に戻せません。")) return;
+    try {
+      await clearAll();
+      // 使った金額の概算は、初期化しても消さない（消すと上限が効かなくなる。Issue #45）
+      await kvPut("spend", spend).catch(() => {});
+      settings = { ...DEFAULT_SETTINGS };
+      versions = [];
+      currentN = 0;
+      lockState = C.normLock(null);
+      quizState = Q.normState(null);
+      fillSettings();
+      $("settingsMsg").textContent = "全部消して、はじめの状態に戻しました。";
+    } catch (err) {
+      $("settingsError").textContent = "消せませんでした: " + err;
+    }
+  });
+
+  // ---- 音（Issue #41）。Web Audio でその場で作る。音のファイルもネットも使わない ----
+  const sfx = (() => {
+    let ac = null;
+    function ctx() {
+      try {
+        if (!ac) {
+          const A = window.AudioContext || window.webkitAudioContext;
+          if (!A) return null;
+          ac = new A();
+        }
+        if (ac.state === "suspended") ac.resume().catch(() => {});
+      } catch (e) { return null; }
+      return ac;
+    }
+    function tone(freq, at, dur, type, vol, slideTo) {
+      const a = ctx();
+      if (!a) return;
+      const t = a.currentTime + at;
+      const o = a.createOscillator();
+      const g = a.createGain();
+      o.type = type || "sine";
+      o.frequency.setValueAtTime(freq, t);
+      if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol || 0.18, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g);
+      g.connect(a.destination);
+      o.start(t);
+      o.stop(t + dur + 0.05);
+    }
+    return {
+      wake: ctx,
+      tap() { tone(880, 0, 0.07, "sine", 0.1); },
+      tick() { tone(1400, 0, 0.04, "square", 0.05); },
+      lock() {   // 下がる 3 音のあと、ガチャン
+        tone(700, 0, 0.12, "triangle"); tone(520, 0.12, 0.12, "triangle"); tone(390, 0.24, 0.2, "triangle");
+        tone(140, 0.75, 0.35, "square", 0.2, 70); tone(90, 0.78, 0.4, "sine", 0.3);
+      },
+      unlock() {   // カチャッのあと、上がる和音
+        tone(1200, 0.2, 0.05, "square", 0.1);
+        [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.3 + i * 0.1, 0.3, "triangle"));
+        tone(1568, 0.75, 0.5, "sine", 0.12); tone(2093, 0.85, 0.5, "sine", 0.08);
+      },
+      cut() { tone(300, 0, 0.5, "sawtooth", 0.06, 900); },
+      good() { tone(784, 0, 0.15, "triangle"); tone(1047, 0.15, 0.3, "triangle"); },
+      bad() { tone(330, 0, 0.2, "triangle"); tone(262, 0.2, 0.35, "triangle"); },
+      fanfare() { [523, 523, 523, 659, 784, 659, 784, 1047].forEach((f, i) => tone(f, i * 0.13, i === 7 ? 0.6 : 0.14, "square", 0.08)); }
+    };
+  })();
+
+  // ---- 読み上げ（Issue #41）。端末の中の日本語の声（localService）だけを使い、文をネットへ送る声は使わない ----
+  const voice = {
+    ok() { return "speechSynthesis" in window && typeof window.SpeechSynthesisUtterance === "function"; },
+    pick() {
+      if (!this.ok()) return null;
+      return speechSynthesis.getVoices().find((v) => /^ja/i.test(v.lang) && v.localService) || null;
+    },
+    stop() {
+      if (this.ok()) speechSynthesis.cancel();
+      for (const x of document.querySelectorAll(".speaking")) x.classList.remove("speaking");
+    },
+    /** parts: [{ text, pitch, rate, el }]。el は読んでいる間だけ印を付ける。声が無ければ false。 */
+    say(parts) {
+      this.stop();
+      const v = this.pick();
+      if (!v) return false;
+      for (const p of parts) {
+        const u = new SpeechSynthesisUtterance(p.text);
+        u.voice = v;
+        u.lang = v.lang;
+        u.pitch = p.pitch || 1;
+        u.rate = p.rate || 1.05;
+        if (p.el) {
+          u.onstart = () => p.el.classList.add("speaking");
+          u.onend = u.onerror = () => p.el.classList.remove("speaking");
+        }
+        speechSynthesis.speak(u);
+      }
+      return true;
+    }
+  };
+  function sayOrTell(parts, msgEl) {
+    msgEl.textContent = "";
+    if (!voice.say(parts)) {
+      msgEl.textContent = voice.ok()
+        ? "この端末の中に日本語の声が見つかりませんでした（文をネットへ送る声は使いません）。"
+        : "このブラウザは読み上げができません。";
+    }
+  }
+
+  // ---- ロックする・解けるときの演出（Issue #41） ----
+  let fxTimer = 0;
+  function showFx(kind, title, text) {
+    const fx = $("fx");
+    clearTimeout(fxTimer);
+    fx.className = "fx";
+    void fx.offsetWidth;   // 演出を最初から動かす
+    fx.className = "fx " + (kind === "lock" ? "locking" : "unlocking");
+    fx.hidden = false;
+    $("fxTitle").textContent = title;
+    $("fxText").textContent = text || "";
+    const sp = $("fxSparks");
+    sp.textContent = "";
+    if (kind === "lock") {
+      sfx.lock();
+    } else {
+      sfx.unlock();
+      for (let i = 0; i < 14; i++) {
+        const s = el("span", "spark", ["✨", "⭐", "🎉"][i % 3]);
+        const ang = (i / 14) * Math.PI * 2;
+        s.style.setProperty("--dx", Math.round(Math.cos(ang) * 130) + "px");
+        s.style.setProperty("--dy", Math.round(Math.sin(ang) * 130) + "px");
+        s.style.animationDelay = (0.55 + (i % 4) * 0.05) + "s";
+        sp.appendChild(s);
+      }
+    }
+    fxTimer = setTimeout(hideFx, kind === "lock" ? 6000 : 3800);
+  }
+  function hideFx() {
+    clearTimeout(fxTimer);
+    $("fx").hidden = true;
+  }
+  $("fx").addEventListener("click", hideFx);
+
+  function hhmm(ms) {
+    const d = new Date(ms);
+    const day = d.toDateString() !== new Date().toDateString() ? "あしたの " : "";
+    return day + d.getHours() + ":" + String(d.getMinutes()).padStart(2, "0");
+  }
+
+  // 残りの輪（満ちている分が残り）。instant は動かさずに置く
+  const RING = 2 * Math.PI * 52;
+  function setRing(id, frac, instant) {
+    const c = $(id);
+    if (instant) c.classList.add("still");
+    c.style.strokeDasharray = RING.toFixed(1);
+    c.style.strokeDashoffset = (RING * (1 - Math.max(0, Math.min(1, frac)))).toFixed(1);
+    if (instant) { void c.getBoundingClientRect(); c.classList.remove("still"); }
+  }
+
+  // ---- ロックの欄（ゲーム変更の中） ----
+  function fillLock() {
+    const info = C.lockInfo(lockState, settings.limit, Date.now());
+    $("lockPanel").hidden = !info.locked;
+    $("askForm").hidden = info.locked;
+    $("leftCount").textContent = info.locked
+      ? "ロック中は頼めません。明けるのを待つか、10 問テストで早く解いてください。"
+      : "あと " + info.left + " 回作り変えられます（" + settings.limit + " 回でロック " + settings.lockMin + " 分）。";
+    if (!info.locked) return;
+    $("lockClock").textContent = C.clock(info.remainMs);
+    $("lockUntilText").textContent = hhmm(lockState.lockUntil) + " に解除";
+    setRing("ringProg", info.totalMs ? info.remainMs / info.totalMs : 0);
+    const past = quizState.history.slice(0, 5).map((h) => h.score).join("・");
+    $("quizPast").textContent = "今のむずかしさ: " + Q.levelLabel(quizState.rating) + (past ? "。これまでの点（新しい順）: " + past : "") +
+      (quizState.ai ? "\nAI の見立て（" + quizState.ai.tests + " 回目のあと）: " + Q.levelLabel(quizState.ai.level) + (quizState.ai.comment ? "「" + quizState.ai.comment + "」" : "") : "");
+  }
+
+  // 1 秒ごと: 残りを進め、時が来たら明ける
+  function tickLock() {
+    const s = C.settleLock(lockState, Date.now());
+    if (lockState.lockUntil && !s.lockUntil) {
+      lockState = s;
+      kvPut("lock", lockState).catch(() => {});
+      if (shownTab === "change") {
+        fillLock();
+        showFx("unlock", "ロック解除！", "時間が来ました。また AI に作り変えを頼めます。");
+      }
+      return;
+    }
+    if (shownTab === "change" && lockState.lockUntil) fillLock();
+  }
+
+  // ---- 10 問テスト（Issue #41） ----
+  let quiz = null;          // { qs, answers, i }
+  let explainParts = [];    // 「全部読む」の並び
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function startQuiz() {
+    sfx.wake();
+    show("quiz");
+    quiz = { qs: Q.pickQuiz(Q.BANK, quizState.rating, quizState.recent), answers: [], i: 0 };
+    $("quizResult").hidden = true;
+    renderQuestion();
+  }
+  $("quizStart").addEventListener("click", startQuiz);
+  $("quizAgain").addEventListener("click", startQuiz);
+  $("quizBack").addEventListener("click", () => show("change"));
+  $("readAll").addEventListener("click", () => sayOrTell(explainParts, $("voiceMsg")));
+  $("readStop").addEventListener("click", () => voice.stop());
+
+  function renderQuestion() {
+    const cur = quiz;
+    const q = cur.qs[cur.i];
+    const box = $("quizAsk");
+    box.hidden = false;
+    box.textContent = "";
+    const head = el("div", "qhead");
+    head.appendChild(el("b", "", "第 " + (cur.i + 1) + " 問 / " + cur.qs.length));
+    head.appendChild(el("span", "tag", q.cat));
+    head.appendChild(el("span", "tag lv", Q.LEVELS[q.lv]));
+    box.appendChild(head);
+    const dots = el("div", "dots");
+    for (let k = 0; k < cur.qs.length; k++) dots.appendChild(el("span", k < cur.i ? "dot done" : k === cur.i ? "dot now" : "dot"));
+    box.appendChild(dots);
+    const qt = el("p", "qtext", q.q);
+    box.appendChild(qt);
+    const msg = el("p", "note", "");
+    const say = el("button", "ghost", "🔊 問題を読む");
+    say.type = "button";
+    say.addEventListener("click", () => sayOrTell([{ text: q.q + "。" + q.c.map((c, k) => (k + 1) + "、" + c).join("。"), el: qt }], msg));
+    box.appendChild(say);
+    const list = el("div", "choices");
+    q.c.forEach((c, k) => {
+      const b = el("button", "choice", (k + 1) + ". " + c);
+      b.type = "button";
+      b.style.animationDelay = (0.08 * k) + "s";
+      b.addEventListener("click", () => {
+        if (quiz !== cur || cur.answers.length !== cur.i) return;   // 2 度押し
+        sfx.tap();
+        voice.stop();
+        cur.answers.push(k);
+        b.classList.add("picked");
+        setTimeout(() => {
+          if (quiz !== cur) return;
+          cur.i++;
+          if (cur.i < cur.qs.length) renderQuestion();
+          else finishQuiz().catch((e) => { $("scoreMsg").textContent = "採点で止まりました: " + e; });
+        }, 280);
+      });
+      list.appendChild(b);
+    });
+    box.appendChild(list);
+    box.appendChild(msg);
+    $("quizView").scrollTop = 0;
+  }
+
+  async function finishQuiz() {
+    const cur = quiz;
+    const g = Q.grade(cur.qs, cur.answers);
+    const now = Date.now();
+    const before = C.lockInfo(lockState, settings.limit, now);
+    const r = C.quizCut(lockState, g.score, g.total, now);
+    lockState = r.state;
+    quizState = Q.record(quizState, cur.qs, g.score, new Date(now).toISOString(), cur.answers);
+    try {
+      await kvPut("lock", lockState);
+      await kvPut("quiz", quizState);
+    } catch (e) { /* 保存できなくても、開いている間は覚えている */ }
+
+    $("quizAsk").hidden = true;
+    $("quizAsk").textContent = "";
+    $("quizResult").hidden = false;
+    $("scoreNum").textContent = "0";
+    $("scoreMsg").textContent = "採点中…";
+    $("cutRow").hidden = true;
+    $("explainHead").hidden = true;
+    $("explainTools").hidden = true;
+    $("explainList").textContent = "";
+    $("voiceMsg").textContent = "";
+    $("levelText").textContent = "";
+    $("aiText").textContent = "";
+    aiLevel(cur).catch(() => {});   // 決まった回なら、裏で AI の見立てを頼む（採点の演出は待たない）
+    $("quizAgain").hidden = true;
+    $("quizView").scrollTop = 0;
+
+    // ドラムロールのあと、点を 1 つずつ数え上げる
+    for (let k = 0; k < 8; k++) { if (quiz !== cur) return; sfx.tick(); await sleep(90); }
+    for (let k = 1; k <= g.score; k++) { if (quiz !== cur) return; $("scoreNum").textContent = String(k); sfx.tap(); await sleep(140); }
+    const num = $("scoreNum");
+    num.classList.remove("bump");
+    void num.offsetWidth;
+    num.classList.add("bump");
+    if (g.score === g.total) { sfx.fanfare(); $("scoreMsg").textContent = "全問正解！ 天才か！"; }
+    else if (g.score >= Q.TARGET) { sfx.good(); $("scoreMsg").textContent = "よくできました！"; }
+    else { sfx.bad(); $("scoreMsg").textContent = g.score >= 5 ? "おしい！ 解説を読んで、もう一回いこう。" : "むずかしかったね。次は少しやさしくなります。"; }
+    $("levelText").textContent = (r.wasLocked ? "" : "ロックはもう明けていました。") +
+      "次のむずかしさ: " + Q.levelLabel(quizState.rating) + "（だいたい " + Q.TARGET + " 点になるように合わせます）";
+
+    if (r.wasLocked) {
+      await sleep(450);
+      if (quiz !== cur) return;
+      $("cutRow").hidden = false;
+      $("quizRingIcon").textContent = "🔒";
+      setRing("quizRing", before.totalMs ? before.remainMs / before.totalMs : 0, true);
+      const cutText = $("cutText");
+      cutText.textContent = g.score ? "ロック −" + C.clock(r.cutMs) : "ロックは そのまま";
+      cutText.classList.remove("float");
+      void cutText.offsetWidth;
+      cutText.classList.add("float");
+      await sleep(60);
+      if (g.score) sfx.cut();
+      const after = C.lockInfo(lockState, settings.limit, Date.now());
+      setRing("quizRing", after.locked && after.totalMs ? after.remainMs / after.totalMs : 0);
+      $("cutLeft").textContent = after.locked ? "解除まで あと " + C.clock(after.remainMs) + "（" + hhmm(lockState.lockUntil) + "）" : "解除しました！";
+      if (r.unlocked) {
+        await sleep(1000);
+        if (quiz !== cur) return;
+        $("quizRingIcon").textContent = "🔓";
+        showFx("unlock", g.score === g.total ? "完全解除！" : "ロック解除！", "また AI に作り変えを頼めます。");
+      }
+    }
+    $("quizAgain").hidden = !C.lockInfo(lockState, settings.limit, Date.now()).locked;
+    renderExplain(g.wrong);
+  }
+
+  // ---- AI の見立て（Issue #41 の返事、案 A。2026-12-03） ----
+  // 1・5・15・25…回目のテストのあとに、点の数字の要約だけを安いモデル（ハイク）へ送り、返ってきた段で今のむずかしさを置き換える。
+  // API キーが無い・予算を超えうる・届かない・返事が読めないときは、手元の合わせ方のまま。使った分は予算に数える。
+  let aiBusy = false;
+  async function aiLevel(cur) {
+    if (aiBusy || !Q.aiDue(quizState.tests) || !settings.apiKey) return;
+    const tell = (t) => { if (quiz === cur) $("aiText").textContent = t; };
+    const user = Q.aiUserMessage(quizState);
+    const maxCost = C.maxCostOf(Q.AI_MODEL, user, Q.AI_SYSTEM, Q.AI_MAX_TOKENS);
+    const bud = C.budgetInfo(spend, settings.budget, maxCost);
+    if (bud.over || bud.wouldOver) { tell("AI の見立ては、予算の上限に着くので頼みませんでした（手元の合わせ方のまま）。"); return; }
+    aiBusy = true;
+    tell("🤖 " + quizState.tests + " 回目なので、AI にむずかしさを見立ててもらっています…（送るのは点の数字だけ）");
+    try {
+      const got = Q.readAiLevel(await askAi(user, { model: Q.AI_MODEL, system: Q.AI_SYSTEM, maxTokens: Q.AI_MAX_TOKENS }));
+      if (!got) { tell("AI の返事が読めなかったので、手元の合わせ方のままにしました。"); return; }
+      quizState = Q.applyAi(quizState, got, new Date().toISOString());
+      await kvPut("quiz", quizState).catch(() => {});
+      tell("🤖 AI の見立て: 次は「" + Q.levelLabel(got.level) + "」（段 " + got.level + "）" + (got.comment ? "。「" + got.comment + "」" : ""));
+    } catch (e) {
+      tell("AI の見立ては今回できませんでした（手元の合わせ方のまま）: " + (e.message || e));
+    } finally {
+      aiBusy = false;
+    }
+  }
+
+  // まちがえた問題の解説: 問題 → あなたの答え → 正解 → ボケ → ツッコミ の順に出し、読み上げもできる
+  function renderExplain(wrong) {
+    const ol = $("explainList");
+    ol.textContent = "";
+    explainParts = [];
+    if (!wrong.length) return;
+    $("explainHead").hidden = false;
+    $("explainTools").hidden = false;
+    wrong.forEach((w, idx) => {
+      const li = el("li", "ex");
+      const base = 0.3 + idx * 0.9;
+      const lines = [
+        ["exq", "第 " + w.n + " 問（" + w.q.cat + "） " + w.q.q],
+        ["mine", "あなた: ✗ " + (w.chosen >= 0 && w.q.c[w.chosen] !== undefined ? w.q.c[w.chosen] : "（答えなし）")],
+        ["right", "正解: ○ " + w.q.c[w.q.a]],
+        ["boke", "🙃 ボケ「" + w.q.boke + "」"],
+        ["tsukkomi", "👋 ツッコミ「" + w.q.tsukkomi + "」"]
+      ].map(([cls, text], k) => {
+        const p = el("p", "line " + cls, text);
+        p.style.animationDelay = (base + k * 0.6).toFixed(2) + "s";
+        li.appendChild(p);
+        return p;
+      });
+      const parts = [
+        { text: "第 " + w.n + " 問。" + w.q.q + "。正解は、" + w.q.c[w.q.a] + "。", el: lines[0] },
+        { text: w.q.boke, pitch: 1.5, rate: 1.1, el: lines[3] },
+        { text: w.q.tsukkomi, pitch: 0.8, rate: 1.15, el: lines[4] }
+      ];
+      explainParts = explainParts.concat(parts);
+      const b = el("button", "ghost line", "🔊 この解説を読む");
+      b.type = "button";
+      b.style.animationDelay = (base + 3).toFixed(2) + "s";
+      b.addEventListener("click", () => sayOrTell(parts, $("voiceMsg")));
+      li.appendChild(b);
+      ol.appendChild(li);
+    });
+  }
+
+  // ---- はじめ ----
+  async function start() {
+    if ("serviceWorker" in navigator && location.protocol !== "file:") {
+      navigator.serviceWorker.register("sw.js").catch(() => {});
+    }
+    await load();
+    if (voice.ok()) speechSynthesis.getVoices();   // 声の一覧を先に読み込ませる
+    setInterval(tickLock, 1000);
+    show("play");
+  }
+  start().catch((err) => { document.body.textContent = "起動できませんでした: " + err; });
+})();
