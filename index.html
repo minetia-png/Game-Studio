@@ -2,9 +2,10 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<!-- 通信先は Anthropic の API だけ（connect-src）。ゲームの中身は srcdoc の iframe なので、このページの決まりを受け継ぐ。
+<!-- 通信先は Anthropic の API と、このページを配った同じ住所だけ（connect-src。同じ住所は「最新か確かめる」で自分の sw.js を読むため。#44 の返事）。
+     ゲームの中身は srcdoc の iframe なので、このページの決まりを受け継ぐ。
      AI が書くゲームはインラインの script・style なので、'unsafe-inline' を許す（中身は allow-same-origin なしの sandbox で隔てる）。 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://api.anthropic.com; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.anthropic.com; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#5e3a17">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -19,18 +20,21 @@
 </head>
 <body>
   <!-- タブ（#47 で絵を大きく、字を小さな札に。#44 の返事で、読みも名前も「あそぶ・つくる・さくひん・せってい」にそろえ、履歴は 🖼️ さくひん に） -->
+  <!-- タブの絵（#47 の返事「当てはめて改善」）: 絵文字は端末で見た目が変わるので、自分で描いた SVG にした。
+       決まり: 24 の枠・線 2・角と端は丸・色は文字の色（currentColor）1 色。明るい画面・暗い画面・選んだタブで同じ形のまま色だけ変わる -->
+  <!-- 置き場（#51）: スマホは画面の下、PC（幅 900px 以上）と横向きのスマホは左の縦の帯。CSS だけで切り替える -->
   <nav class="tabs" data-screen="studio.tabs">
-    <button type="button" data-tab="play" class="on" title="あそぶ：今の作品で遊ぶ" aria-label="あそぶ"><span class="tabIcon" aria-hidden="true">🎮</span><span class="tabName" aria-hidden="true">あそぶ</span></button>
-    <button type="button" data-tab="change" title="つくる：AI に作品を作り変えてもらう" aria-label="つくる"><span class="tabIcon" aria-hidden="true">🪄</span><span class="tabName" aria-hidden="true">つくる</span></button>
-    <button type="button" data-tab="history" title="さくひん：これまでに作った作品" aria-label="さくひん"><span class="tabIcon" aria-hidden="true">🖼️</span><span class="tabName" aria-hidden="true">さくひん</span></button>
-    <button type="button" data-tab="settings" title="せってい：API キー・ロック・予算" aria-label="せってい"><span class="tabIcon" aria-hidden="true">⚙️</span><span class="tabName" aria-hidden="true">せってい</span></button>
+    <button type="button" data-tab="play" class="on" title="あそぶ：今の作品で遊ぶ" aria-label="あそぶ"><span class="tabIcon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 7h12a4 4 0 0 1 4 4v4a3 3 0 0 1-5.4 1.8L15 15H9l-1.6 1.8A3 3 0 0 1 2 15v-4a4 4 0 0 1 4-4z"/><path d="M7.5 10v4M5.5 12h4"/><circle cx="15.5" cy="11" r="1" fill="currentColor" stroke="none"/><circle cx="18" cy="13.2" r="1" fill="currentColor" stroke="none"/></svg></span><span class="tabName" aria-hidden="true">あそぶ</span></button>
+    <button type="button" data-tab="change" title="つくる：AI に作品を作り変えてもらう" aria-label="つくる"><span class="tabIcon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 20.5l11-11"/><path d="M12.5 11.5l-2-2"/><path d="M17 2.5l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1z" fill="currentColor"/><path d="M20 13.5v3M18.5 15h3M7 3.5v2M6 4.5h2"/></svg></span><span class="tabName" aria-hidden="true">つくる</span></button>
+    <button type="button" data-tab="history" title="さくひん：これまでに作った作品" aria-label="さくひん"><span class="tabIcon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3.5 17.5l5-5 4 4 3-3 5 5"/><circle cx="15.5" cy="8.5" r="1.6" fill="currentColor" stroke="none"/></svg></span><span class="tabName" aria-hidden="true">さくひん</span></button>
+    <button type="button" data-tab="settings" title="せってい：API キー・ロック・予算" aria-label="せってい"><span class="tabIcon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2.2"/><path d="M12 2.5v3.5M12 18v3.5M2.5 12H6M18 12h3.5M5.3 5.3l2.5 2.5M16.2 16.2l2.5 2.5M5.3 18.7l2.5-2.5M16.2 7.8l2.5-2.5"/></svg></span><span class="tabName" aria-hidden="true">せってい</span></button>
   </nav>
 
   <!-- ゲーム開始: 選んでいる版を遊ぶ -->
   <section id="playView" class="view" data-screen="studio.play">
     <div class="bar">
       <span id="playing"></span>
-      <button type="button" id="restart" class="iconBtn" title="最初から" aria-label="最初から">↻</button>
+      <button type="button" id="restart" class="iconBtn" title="最初から" aria-label="最初から">↻ 最初から</button>
     </div>
     <p id="stageWarn" class="error stageWarn" role="alert" hidden>ゲームが動き出しません。このページを配ったサイトの決まり（CSP）が、ゲームの中の script を止めている見込みです。GitHub Pages か手元のサーバー（python3 -m http.server）で開くと動きます。</p>
     <iframe id="stage" title="ゲーム" sandbox="allow-scripts"></iframe>
@@ -53,7 +57,7 @@
       <button type="button" id="quizStart" class="big" title="10 問テストで早く解く">🎓 10 問テスト</button>
       <!-- 決まりは絵の式で（#47）: 1 問当たる → ロックの長さの 1/10 だけ短く、10 問とも → すぐ解除。点の数字を AI に送ることは設定の注意書きに -->
       <p class="lockRule" title="当たった 1 問ごとに、ロックの長さの 1/10 だけ早く明けます。縮むのは、まちがえた問題の解説を全部読んで「✅」を押してから（#41 の返事）。10 問とも正解なら、すぐ解除。">
-        <span>✅ → ⏱ −<b id="lockPerQ"></b></span><span>❌ → 📖 → ⏱</span><span>✅×10 → 🔓</span>
+        <span>✅ 1 問 → ⏱ −<b id="lockPerQ"></b></span><span>❌ → 📖 解説 → ⏱</span><span>✅×10 → 🔓 解除</span>
       </p>
       <p class="quizPast" id="quizPast"></p>
     </div>
@@ -117,8 +121,10 @@
           <b>オーパス</b><span class="price" aria-label="値段 高い">💰💰💰</span><span class="speed" aria-hidden="true">⚡</span>
         </button>
       </div>
+      <!-- 💰・⚡ の意味の見本（#47「絵だけにしすぎない」） -->
+      <p class="legend" aria-hidden="true">💰 値段　⚡ 速さ</p>
       <details class="moreModel" id="moreModel">
-        <summary title="ほかのモデルを使う（Fable など）" aria-label="ほかのモデルを使う（Fable など）">⋯ <span id="modelName"></span></summary>
+        <summary title="ほかのモデルを使う（Fable など）" aria-label="ほかのモデルを使う（Fable など）">⋯ ほかのモデル <span id="modelName"></span></summary>
         <label class="field">モデル
           <select id="model"></select>
         </label>
@@ -167,7 +173,7 @@
     <div class="row pickRow">
       <span class="rowIcon" aria-hidden="true">🎮</span>
       <select id="pick" aria-label="遊ぶ作品を切り替える"></select>
-      <button type="button" id="usePick" class="iconBtn" title="この作品で遊ぶ" aria-label="この作品で遊ぶ">▶</button>
+      <button type="button" id="usePick" class="iconBtn" title="この作品で遊ぶ" aria-label="この作品で遊ぶ">▶ 遊ぶ</button>
     </div>
 
     <!-- 予算の欄（Issue #45。#44 の返事でアイコンと数だけにした）: 残りと上限、棒。くわしくは title に -->
@@ -204,15 +210,24 @@
       <p class="note" id="aiText" aria-live="polite"></p>
       <!-- まちがえた問題の解説（#47 で見出しとボタンを絵に。名前は title と aria-label） -->
       <div class="row explainBar" id="explainTools" hidden>
-        <h2 id="explainHead" hidden title="まちがえた問題の解説">❌ → ⭕</h2>
-        <button type="button" id="readAll" class="iconBtn" title="解説を順に全部読む" aria-label="解説を順に全部読む">🔊</button>
-        <button type="button" id="readStop" class="iconBtn" title="止める" aria-label="止める">■</button>
+        <h2 id="explainHead" hidden title="まちがえた問題の解説">❌ → ⭕ 解説</h2>
+        <button type="button" id="readAll" class="iconBtn" title="解説を順に全部読む" aria-label="解説を順に全部読む">🔊 全部読む</button>
+        <button type="button" id="readStop" class="iconBtn" title="止める" aria-label="止める">■ 止める</button>
       </div>
       <p class="note" id="voiceMsg"></p>
-      <ol id="explainList" class="explain"></ol>
+      <!-- 解説は 1 問ずつ出す（#52）。◀ ▶ か左右のスワイプで前後へ。点は何問目か（読んだ問題は濃い色） -->
+      <div class="exNav" id="exNav" hidden>
+        <div class="dots" id="exDots"></div>
+        <div class="exNavRow">
+          <button type="button" id="exPrev" class="iconBtn" title="前の解説" aria-label="前の解説">◀ まえ</button>
+          <b class="exPos" id="exPos" aria-live="polite"></b>
+          <button type="button" id="exNext" class="iconBtn" title="次の解説" aria-label="次の解説">つぎ ▶</button>
+        </div>
+      </div>
+      <ol id="explainList" class="explain" title="左右にスワイプで前・次の解説"></ol>
       <div class="row">
-        <button type="button" id="quizAgain" class="iconBtn" title="もう一度テスト" aria-label="もう一度テスト">🔁 🎓</button>
-        <button type="button" id="quizBack" class="iconBtn" title="つくるへ戻る" aria-label="つくるへ戻る">↩ 🪄</button>
+        <button type="button" id="quizAgain" class="iconBtn" title="もう一度テスト" aria-label="もう一度テスト">🔁 もう一度</button>
+        <button type="button" id="quizBack" class="iconBtn" title="つくるへ戻る" aria-label="つくるへ戻る">↩ つくる</button>
       </div>
     </div>
   </section>
@@ -232,12 +247,19 @@
       <p class="note" id="keyHint"></p>
       <div class="row">
         <button type="submit" title="保存する" aria-label="保存する">💾 保存</button>
-        <button type="button" id="forgetKey" class="danger" title="API キーを消す" aria-label="API キーを消す">🗑 🔑</button>
+        <button type="button" id="forgetKey" class="danger" title="API キーを消す" aria-label="API キーを消す">🗑 キーを消す</button>
       </div>
       <p class="note" id="settingsMsg" aria-live="polite"></p>
       <p class="error" id="settingsError" role="alert"></p>
     </form>
     <p class="note">🔒 キーはこの端末にだけ置き、Anthropic へ送るときだけ使います。送るのは指示の文と、作り変えるときは元のゲームの HTML。10 問テストの 1・5・15・25…回目のあとは、点の数字だけ（問題文・答えの文は送らない）をハイクへ送ってむずかしさを見立ててもらいます。💰 の予算はこの端末で数えた概算です。</p>
+
+    <!-- バージョンと「最新か確かめる」（#44 の返事）: 配ったサイトの sw.js の VERSION と比べ、新しければ取り直して開き直す -->
+    <div class="row verRow" data-screen="studio.version">
+      <span class="verNow" title="今のバージョン">🏷️ <b id="appVer"></b></span>
+      <button type="button" id="checkVer" title="最新のバージョンか確かめる" aria-label="最新のバージョンか確かめる">🔄 最新か確かめる</button>
+    </div>
+    <p class="note" id="verMsg" aria-live="polite"></p>
 
     <div class="row resetRow">
       <button type="button" id="resetAll" class="danger" title="全部消して初期化する" aria-label="全部消して初期化する">🗑 全部消す</button>

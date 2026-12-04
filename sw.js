@@ -3,8 +3,8 @@
 // 出すのは取り置きを先に（つながらない所でもすぐ開く）。裏で新しいものを取り、次に開いたときから使う。
 // FILES や中身を変えたら VERSION を上げる（古い取り置きを消して、新しいものを取り直す）。
 "use strict";
-const VERSION = "crypto_lab_game-v14";
-const FILES = ["./", "index.html", "core.js", "quiz.js", "base_game.js", "app.js", "style.css", "manifest.webmanifest", "icon.svg"];
+const VERSION = "crypto_lab_game-v24";   // core.js の APP_VERSION と同じにする
+const FILES = ["./", "index.html", "core.js", "quiz.js", "base_game.js", "app.js", "style.css", "manifest.webmanifest", "icon.svg", "icon-maskable.svg"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
@@ -21,7 +21,10 @@ self.addEventListener("activate", (e) => {
 // 同じ住所の GET だけ: 取り置きがあればそれを出し、裏で取り直す。無ければネット、つながらなければ index.html。
 self.addEventListener("fetch", (e) => {
   const req = e.request;
-  if (req.method !== "GET" || new URL(req.url).origin !== self.location.origin) return;
+  const url = new URL(req.url);
+  if (req.method !== "GET" || url.origin !== self.location.origin) return;
+  // 「最新か確かめる」（#44 の返事）の読み出しは取り置きを通さず、そのままネットへ（取り置きにも入れない）
+  if (url.searchParams.has("fresh")) return;
   e.respondWith(
     caches.open(VERSION).then((c) =>
       c.match(req, { ignoreSearch: true }).then((hit) => {

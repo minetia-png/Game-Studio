@@ -258,6 +258,36 @@
   });
 
   async function askAi(user, opt) {
+    const text = C.readText(await callAi(user, opt));
+    if (!text.trim()) throw new Error("AI の返事に文がありませんでした");
+    return text;
+  }
+
+  // ゲームの作り変え（#49）: 返事が出力の上限で切れたら、続きを頼んでつなぐ（MAX_CONTINUE 回まで）。
+  // 続きの 1 回ごとに、予算を超えないかを見てから送る。
+  async function askGame(user, onStep) {
+    let text = "";
+    for (let i = 0; ; i++) {
+      const opt = i === 0 ? undefined : { messages: C.continueMessages(user, text) };
+      if (i > 0) {
+        const inChars = user + text + C.CONTINUE_PROMPT;
+        const maxCost = C.maxCostOf(settings.model, inChars);
+        if (C.budgetInfo(spend, settings.budget, maxCost).wouldOver) {
+          fillBudget();
+          throw new Error("AI の返事が長すぎて途中で切れました。続きを頼むと 💰 予算を超えうるので止めました。作品は作っていません。指示を小さく分けてください");
+        }
+        if (onStep) onStep(i);
+      }
+      const r = C.readReply(await callAi(user, opt));
+      text = i === 0 ? r.text : C.joinContinuation(text, r.text);
+      if (!r.cut) break;
+      if (i >= C.MAX_CONTINUE) throw new Error(C.CUT_MESSAGE);
+    }
+    if (!text.trim()) throw new Error("AI の返事に文がありませんでした");
+    return text;
+  }
+
+  async function callAi(user, opt) {
     const r = C.buildRequest(settings, user, opt);
     let res;
     try {
@@ -270,9 +300,7 @@
     // 返事に使ったトークン数が付いていれば、版が作れなかった回（途中で切れた・HTML が無い）でも払いは出るので数える（Issue #45）
     if (res.ok && v.usage) await addCost(r.body.model, v.usage);
     if (!res.ok) throw new Error("AI の返事がエラーでした（" + res.status + "）: " + ((v.error && v.error.message) || "（説明なし）"));
-    const text = C.readText(v);
-    if (!text.trim()) throw new Error("AI の返事に文がありませんでした");
-    return text;
+    return v;
   }
 
   let busy = false;
@@ -283,7 +311,7 @@
     const instruction = $("instruction").value.trim();
     const mode = document.querySelector('input[name="mode"]:checked').value;
     if (!instruction) { $("askError").textContent = "💬 指示を書いてください"; $("instruction").focus(); return; }
-    if (!settings.apiKey) { $("askError").textContent = "🔑 先に ⚙️ せっていで API キーを入れてください"; return; }
+    if (!settings.apiKey) { $("askError").textContent = "🔑 先に「せってい」で API キーを入れてください"; return; }
     if (C.lockInfo(lockState, settings.limit, Date.now()).locked) { fillLock(); return; }
     // 予算（Issue #45）: 使い切ったら送らない。この 1 回でかかりうるいちばん多い額が残りを超えるときも送らない
     const userText = C.userMessage(mode, current().html, instruction);
@@ -300,16 +328,20 @@
     busy = true;
     $("send").disabled = true;
     const started = Date.now();
+    let step = 0;   // 続きを頼んだ回数（#49）
     const tick = setInterval(() => {
-      // 字を減らした（#47）: 🤖🔨 と秒だけ。数分かかりうることは title に
-      $("status").textContent = "🤖🔨 " + Math.round((Date.now() - started) / 1000) + " 秒…";
+      // 字を減らした（#47）: 🤖🔨 と秒だけ。数分かかりうることは title に。続きを頼んでいる間は ➕1/2 を添える（#49）
+      $("status").textContent = "🤖🔨 " + Math.round((Date.now() - started) / 1000) + " 秒…" + (step ? " ➕" + step + "/" + C.MAX_CONTINUE : "");
     }, 1000);
     $("status").title = "AI が作っています。数分かかることがあります。この画面のまま待ってください";
     $("status").textContent = "🚀…";
     try {
       const from = current();
       const model = settings.model;
-      const reply = C.splitReply(await askAi(userText));
+      const reply = C.splitReply(await askGame(userText, (i) => {
+        step = i;
+        $("status").title = "AI の返事が長く、1 回に書ける量で切れたので、続きを頼んでいます（" + i + "/" + C.MAX_CONTINUE + "）";
+      }));
       const v = C.makeVersion(C.nextN(versions), {
         at: new Date().toISOString(), model, mode, from: from.n, instruction, note: reply.note, html: reply.html
       });
@@ -325,7 +357,7 @@
       show("play");
       if (lockState.lockUntil && !wasLocked) {
         showFx("lock", "ロック！", "🔨×" + settings.limit + " → ⏳ " + settings.lockMin + " 分\n🔓 " +
-          hhmm(lockState.lockUntil) + "\n🪄 の 🎓 10 問テストで早く解ける");
+          hhmm(lockState.lockUntil) + "\n「つくる」の 🎓 10 問テストで早く解ける");
       }
     } catch (err) {
       $("status").textContent = "";
@@ -369,13 +401,13 @@
       head.appendChild(el("b", "", "作品 " + v.n));
       if (v.at) head.appendChild(el("span", "when", new Date(v.at).toLocaleString("ja-JP")));
       if (v.n === currentN) {
-        const tag = el("span", "tag", "▶");
+        const tag = el("span", "tag", "▶ 遊んでいる");
         tag.title = "遊んでいる作品";
         head.appendChild(tag);
       }
       li.appendChild(head);
       // 字を減らした（#47）: 作り方は ✏️（作り変えた）・✨（新しく作った）の絵、モデルは呼び名だけ。くわしくは title
-      const meta = el("div", "meta", v.n === 0 ? "🎁" : (v.mode === "new" ? "✨" : "✏️ 作品 " + v.from + " →") + " 🤖 " + shortModel(v.model));
+      const meta = el("div", "meta", v.n === 0 ? "🎁 はじめから" : (v.mode === "new" ? "✨ 新しく" : "✏️ 作品 " + v.from + " から") + " 🤖 " + shortModel(v.model));
       meta.title = C.originLabel(v) + (v.n ? "・モデル: " + C.modelLabel(v.model) : "");
       li.appendChild(meta);
       if (v.n === 0) {
@@ -396,8 +428,9 @@
   // ---- 設定 ----
   // 設定は API キーと初期化だけ（#45 の返事）。モデルはゲーム変更で選ぶ（Issue #44）
   function fillSettings() {
+    $("appVer").textContent = C.shortVersion(C.APP_VERSION);
     $("apiKey").value = "";
-    $("keyHint").textContent = settings.apiKey ? "✅ 🔑 …" + settings.apiKey.slice(-4) : "";
+    $("keyHint").textContent = settings.apiKey ? "✅ 保存済み 🔑 …" + settings.apiKey.slice(-4) : "";
     $("forgetKey").hidden = !settings.apiKey;
     $("settingsMsg").textContent = memOnly ? "このブラウザでは、開いている間だけ覚えます。" : "";
     $("settingsError").textContent = "";
@@ -413,7 +446,7 @@
     try {
       await kvPut("settings", settings);
       fillSettings();
-      $("settingsMsg").textContent = "✅ 💾";
+      $("settingsMsg").textContent = "✅ 保存しました";
     } catch (err) {
       $("settingsError").textContent = "保存できませんでした: " + err;
     }
@@ -423,7 +456,7 @@
     settings = { ...settings, apiKey: "" };
     await kvPut("settings", settings);
     fillSettings();
-    $("settingsMsg").textContent = "✅ 🗑 🔑";
+    $("settingsMsg").textContent = "✅ キーを消しました";
   });
   $("resetAll").addEventListener("click", async () => {
     if (!confirm("API キーと作ったゲームを、全部消しますか？元に戻せません。")) return;
@@ -437,7 +470,7 @@
       lockState = C.normLock(null);
       quizState = Q.normState(null);
       fillSettings();
-      $("settingsMsg").textContent = "✅ 🗑 → 🎁";
+      $("settingsMsg").textContent = "✅ はじめの状態に戻しました";
     } catch (err) {
       $("settingsError").textContent = "消せませんでした: " + err;
     }
@@ -519,8 +552,13 @@
         u.lang = v.lang;
         u.pitch = p.pitch || 1;
         u.rate = p.rate || 1.05;
+        if (p.el || p.start) {
+          u.onstart = () => {
+            if (p.start && gen === voice.gen) p.start();   // 読む前に呼ぶ（解説のカードへ移る。#52）
+            if (p.el) p.el.classList.add("speaking");
+          };
+        }
         if (p.el) {
-          u.onstart = () => p.el.classList.add("speaking");
           u.onerror = () => p.el.classList.remove("speaking");
         }
         // 最後まで読めたときだけ after を呼ぶ（止めた・失敗したときは呼ばない。解説を「読んだ」にする合図。#41）
@@ -638,7 +676,7 @@
       kvPut("lock", lockState).catch(() => {});
       if (shownTab === "change") {
         fillLock();
-        showFx("unlock", "ロック解除！", "⏰ → 🪄 OK");
+        showFx("unlock", "ロック解除！", "⏰ → また「つくる」で頼めます");
       }
       return;
     }
@@ -682,7 +720,7 @@
     const qt = el("p", "qtext", q.q);
     box.appendChild(qt);
     const msg = el("p", "note", "");
-    const say = el("button", "ghost", "🔊");
+    const say = el("button", "ghost", "🔊 読む");
     say.title = "問題を読む";
     say.setAttribute("aria-label", "問題を読む");
     say.type = "button";
@@ -732,6 +770,8 @@
     $("explainHead").hidden = true;
     $("explainTools").hidden = true;
     $("explainList").textContent = "";
+    $("exNav").hidden = true;
+    exCur = null;
     $("voiceMsg").textContent = "";
     $("levelText").textContent = "";
     $("aiText").textContent = "";
@@ -806,7 +846,7 @@
       await sleep(1000);
       if (quiz !== cur) return;
       $("quizRingIcon").textContent = "🔓";
-      showFx("unlock", g.score === g.total ? "完全解除！" : "ロック解除！", "🪄 OK");
+      showFx("unlock", g.score === g.total ? "完全解除！" : "ロック解除！", "また「つくる」で頼めます");
     }
   }
 
@@ -836,70 +876,208 @@
     }
   }
 
-  // まちがえた問題の解説: 問題 → あなたの答え → 正解 → ボケ → ツッコミ の順に出し、読み上げもできる
+  // まちがえた問題の解説（#52 で 1 問ずつのナビにした）。1 枚のカードに 1 問ずつ出し、◀ ▶ か左右のスワイプで前後へ動く。
+  // カードの中: 問題 → 4 つの選び（⭕ 正解・❌ 選んだ答え・それぞれ「なぜちがうか」の一言）→ 📘 くわしい解説 → 🙃 ボケ → 👋 ツッコミ。
   // onRead を渡すと、各カードに「✅」（読んだ）を付け、押した数を onRead(数) で知らせる（ロックを縮める合図。#41 の返事）。
-  // 「✅」は、そのカードの行が出そろってから押せる。そのカードの読み上げを最後まで聞いても「読んだ」になる。
+  // 「✅」は、そのカードの行が出そろってから押せる。押すと次のまだ読んでいないカードへ進む。そのカードの読み上げを最後まで聞いても「読んだ」になる。
+  let exCur = null;   // { n, i, go(i) }
+  const EX_STEP = 0.5;   // カードの行が 1 行ずつ出る間（秒）
+
   function renderExplain(wrong, onRead) {
     const ol = $("explainList");
     let readCount = 0;
     ol.textContent = "";
     explainParts = [];
+    exCur = null;
+    $("exNav").hidden = true;
     if (!wrong.length) return;
     $("explainHead").hidden = false;
     $("explainTools").hidden = false;
+    const cards = [];
+    const dotsBox = $("exDots");
+    dotsBox.textContent = "";
+    const dots = [];
+    const nav = { n: wrong.length, i: -1, go };
+
     wrong.forEach((w, idx) => {
+      const q = w.q;
       const li = el("li", "ex");
-      const base = 0.3 + idx * 0.9;
-      const lines = [
-        ["exq", "第 " + w.n + " 問（" + w.q.cat + "） " + w.q.q],
-        // 「あなた」「正解」「ボケ」「ツッコミ」の字は外し、❌・⭕・🙃・👋 の絵で分ける（#47）
-        ["mine", "❌ " + (w.chosen >= 0 && w.q.c[w.chosen] !== undefined ? w.q.c[w.chosen] : "—")],
-        ["right", "⭕ " + w.q.c[w.q.a]],
-        ["boke", "🙃「" + w.q.boke + "」"],
-        ["tsukkomi", "👋「" + w.q.tsukkomi + "」"]
-      ].map(([cls, text], k) => {
-        const p = el("p", "line " + cls, text);
-        p.style.animationDelay = (base + k * 0.6).toFixed(2) + "s";
-        li.appendChild(p);
-        return p;
+      li.hidden = true;
+      let k = 0;
+      const line = (node) => { node.classList.add("line"); node.style.animationDelay = (0.15 + EX_STEP * k++).toFixed(2) + "s"; li.appendChild(node); return node; };
+      const qLine = line(el("p", "exq", "第 " + w.n + " 問（" + q.cat + "・" + stars(q.lv) + "） " + q.q));
+      // 4 つの選びを全部並べ、正解には ⭕、選んだ答えには ❌、まちがいには「なぜちがうか」を添える
+      const ul = line(el("ul", "exChoices"));
+      const mineText = w.chosen >= 0 && q.c[w.chosen] !== undefined ? q.c[w.chosen] : "";
+      q.c.forEach((c, ci) => {
+        const ok = ci === q.a;
+        const mine = ci === w.chosen;
+        const item = el("li", ok ? "right" : mine ? "mine" : "other");
+        item.appendChild(el("span", "mark", ok ? "⭕" : mine ? "❌" : "・"));
+        const body = el("span", "body");
+        body.appendChild(el("span", "ctext", c + (mine ? "（あなたの答え）" : ok ? "（正解）" : "")));
+        if (!ok && q.why && q.why[ci]) body.appendChild(el("span", "why", q.why[ci]));
+        item.appendChild(body);
+        ul.appendChild(item);
       });
+      const kaiLine = q.kai ? line(el("p", "kai", "📘 " + q.kai)) : null;
+      const bokeLine = line(el("p", "boke", "🙃「" + q.boke + "」"));
+      const tsukLine = line(el("p", "tsukkomi", "👋「" + q.tsukkomi + "」"));
+      const showAt = 0.15 + EX_STEP * k;   // 行が出そろう時刻（秒）
+
+      const mineWhy = w.chosen >= 0 && q.why ? q.why[w.chosen] || "" : "";
       const parts = [
-        { text: "第 " + w.n + " 問。" + w.q.q + "。正解は、" + w.q.c[w.q.a] + "。", el: lines[0] },
-        { text: w.q.boke, pitch: 1.5, rate: 1.1, el: lines[3] },
-        { text: w.q.tsukkomi, pitch: 0.8, rate: 1.15, el: lines[4] }
-      ];
+        { text: "第 " + w.n + " 問。" + q.q + "。", el: qLine, start: () => { if (nav.i !== idx) go(idx); } },
+        mineText ? { text: "あなたの答えは、" + mineText + "。" + mineWhy, el: ul } : null,
+        { text: "正解は、" + q.c[q.a] + "。" + (q.kai || ""), el: kaiLine || ul },
+        { text: q.boke, pitch: 1.5, rate: 1.1, el: bokeLine },
+        { text: q.tsukkomi, pitch: 0.8, rate: 1.15, el: tsukLine }
+      ].filter(Boolean);
       explainParts = explainParts.concat(parts);
-      const b = el("button", "ghost line", "🔊");
+
+      const tools = line(el("div", "row exTools"));
+      const b = el("button", "ghost", "🔊 読む");   // 絵に短い札を添える（#47「絵だけにしすぎない」）
       b.title = "この解説を読む";
       b.setAttribute("aria-label", "この解説を読む");
       b.type = "button";
-      b.style.animationDelay = (base + 3).toFixed(2) + "s";
       b.addEventListener("click", () => sayOrTell(parts, $("voiceMsg")));
-      li.appendChild(b);
+      tools.appendChild(b);
+      const card = { li, shown: false, read: false, ok: null };
       if (onRead) {
-        const ok = el("button", "ghost line readBtn", "✅");
+        const ok = el("button", "ghost readBtn", "✅ 読んだ");
         ok.type = "button";
-        ok.title = "読んだ";
+        ok.title = "読んだ（次の解説へ）";
         ok.setAttribute("aria-label", "この解説を読んだ");
-        ok.disabled = true;   // 行が出そろうまで押せない
-        ok.style.animationDelay = (base + 3).toFixed(2) + "s";
-        setTimeout(() => { ok.disabled = false; }, Math.round((base + 3) * 1000));
-        const markRead = () => {
-          if (li.classList.contains("read")) return;
+        ok.disabled = true;   // 行が出そろうまで押せない（はじめて出たときから数える）
+        card.ok = ok;
+        card.enableAfter = Math.round(showAt * 1000);
+        const markRead = (fromBtn) => {
+          if (card.read) return;
+          card.read = true;
           li.classList.add("read");
           ok.disabled = true;
-          ok.textContent = "✅ 👍";
+          ok.textContent = "✅ 👍 読んだ";
           sfx.tap();
           readCount++;
+          paintDots();
           onRead(readCount);
+          if (fromBtn) {   // 押したら、次のまだ読んでいない解説へ（全部読んだら、そのまま）
+            const next = cards.findIndex((c, j) => j > idx && !c.read);
+            const any = next >= 0 ? next : cards.findIndex((c) => !c.read);
+            if (any >= 0) setTimeout(() => { if (exCur === nav && nav.i === idx) go(any); }, 450);
+          }
         };
-        ok.addEventListener("click", markRead);
-        parts[parts.length - 1].after = markRead;   // 読み上げを最後まで聞いたら「読んだ」
-        li.appendChild(ok);
+        ok.addEventListener("click", () => markRead(true));
+        parts[parts.length - 1].after = () => markRead(false);   // 読み上げを最後まで聞いたら「読んだ」
+        tools.appendChild(ok);
       }
+      cards.push(card);
       ol.appendChild(li);
+      const d = el("span", "dot");
+      dots.push(d);
+      dotsBox.appendChild(d);
     });
+
+    function paintDots() {
+      dots.forEach((d, j) => { d.className = "dot" + (cards[j].read ? " done" : "") + (j === nav.i ? " now" : ""); });
+    }
+    function go(i) {
+      if (i < 0 || i >= cards.length || i === nav.i) return;
+      const from = nav.i;
+      if (from >= 0) {
+        cards[from].li.hidden = true;
+        cards[from].li.classList.add("seen");   // 2 回目からは行を 1 行ずつ出し直さない
+      }
+      const c = cards[i];
+      c.li.classList.remove("fromLeft", "fromRight");
+      void c.li.offsetWidth;
+      if (from >= 0) c.li.classList.add(i > from ? "fromRight" : "fromLeft");
+      c.li.hidden = false;
+      if (!c.shown) {
+        c.shown = true;
+        if (c.ok) setTimeout(() => { if (!c.read) c.ok.disabled = false; }, c.enableAfter);
+      }
+      nav.i = i;
+      $("exPos").textContent = (i + 1) + " / " + cards.length;
+      $("exPrev").disabled = i === 0;
+      $("exNext").disabled = i === cards.length - 1;
+      paintDots();
+    }
+    exCur = nav;
+    $("exNav").hidden = false;
+    go(0);
   }
+
+  // ◀ ▶ と、左右のスワイプ・矢印キーで前後の解説へ（#52）。手で動かしたら読み上げは止める
+  function exStep(d) {
+    if (!exCur) return;
+    voice.stop();
+    exCur.go(exCur.i + d);
+  }
+  $("exPrev").addEventListener("click", () => exStep(-1));
+  $("exNext").addEventListener("click", () => exStep(1));
+  (function swipe(box) {
+    let sx = 0, sy = 0, on = false;
+    box.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse" && e.button !== 0) return; on = true; sx = e.clientX; sy = e.clientY; });
+    box.addEventListener("pointercancel", () => { on = false; });
+    box.addEventListener("pointerup", (e) => {
+      if (!on) return;
+      on = false;
+      const dx = e.clientX - sx, dy = e.clientY - sy;
+      if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) * 1.5) exStep(dx < 0 ? 1 : -1);   // 左へはらう＝次、右へ＝前
+    });
+  })($("explainList"));
+  document.addEventListener("keydown", (e) => {
+    if (!exCur || $("quizView").hidden || $("exNav").hidden) return;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || "")) return;
+    if (e.key === "ArrowLeft") exStep(-1);
+    else if (e.key === "ArrowRight") exStep(1);
+  });
+
+  // ---- 最新か確かめる（#44 の返事）----
+  // 配ったサイトの sw.js を取り置きを通さずに読み（?fresh は Service Worker も素通しする）、その VERSION と、今動いている core.js の APP_VERSION を比べる。
+  // 読むのはこのページと同じ住所のファイルだけ。外へは何も送らない。
+  // 新しければ、ページのファイルを取り直し、Service Worker を新しくしてから開き直す。
+  const PAGE_FILES = ["./", "index.html", "core.js", "quiz.js", "base_game.js", "app.js", "style.css", "manifest.webmanifest", "icon.svg"];
+  let checkingVer = false;
+  async function checkVersion() {
+    if (checkingVer) return;
+    const msg = $("verMsg");
+    if (location.protocol === "file:") { msg.textContent = "📁 ファイルから開いているので確かめられません。再読み込みで最新を読みます。"; return; }
+    checkingVer = true;
+    $("checkVer").disabled = true;
+    msg.textContent = "🔄 確かめています…";
+    try {
+      const res = await fetch("sw.js?fresh=" + Date.now(), { cache: "no-store", credentials: "omit" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const latest = C.parseSwVersion(await res.text());
+      if (!latest) throw new Error("バージョンを読めませんでした");
+      if (latest === C.APP_VERSION) { msg.textContent = "✅ 最新です（" + C.shortVersion(latest) + "）"; return; }
+      msg.textContent = "🆕 " + C.shortVersion(latest) + " があります（今は " + C.shortVersion(C.APP_VERSION) + "）。更新しています…";
+      await applyUpdate();
+    } catch (e) {
+      msg.textContent = "⚠️ 確かめられませんでした（" + ((e && e.message) || e) + "）。つながっているか見て、もう一度押してください。";
+    } finally {
+      checkingVer = false;
+      $("checkVer").disabled = false;
+    }
+  }
+  async function applyUpdate() {
+    // HTTP の取り置きを新しくする（失敗しても続ける）
+    await Promise.all(PAGE_FILES.map((u) => fetch(u, { cache: "reload", credentials: "omit" }).catch(() => null)));
+    // Service Worker を新しくし、入れ替わったら開き直す。入れ替わりが来なくても 5 秒で開き直す
+    const reg = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration().catch(() => null) : null;
+    if (reg) {
+      await new Promise((resolve) => {
+        const done = () => resolve();
+        navigator.serviceWorker.addEventListener("controllerchange", done, { once: true });
+        setTimeout(done, 5000);
+        reg.update().catch(done);
+      });
+    }
+    location.reload();
+  }
+  $("checkVer").addEventListener("click", checkVersion);
 
   // ---- はじめ ----
   async function start() {
