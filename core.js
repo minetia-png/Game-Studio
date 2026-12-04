@@ -4,10 +4,25 @@
 (function (root) {
   "use strict";
 
+  // アプリのバージョン（#44 の返事）。sw.js の VERSION と同じ文字にする（テストで確かめる）。中身を変えたら両方を上げる。
+  const APP_VERSION = "crypto_lab_game-v24";
+  /** sw.js の中身から VERSION を読む。読めなければ null。 */
+  function parseSwVersion(text) {
+    const m = /const VERSION = "([^"]+)"/.exec(String(text || ""));
+    return m ? m[1] : null;
+  }
+  /** 人に見せる短い形（crypto_lab_game-v19 → v19）。 */
+  function shortVersion(v) {
+    return String(v || "").replace(/^crypto_lab_game-/, "");
+  }
+
   const ENDPOINT = "https://api.anthropic.com/v1/messages";
   const MAX_HTML = 2 * 1024 * 1024;
   const MAX_TOKENS = 16000;
   const MAX_INSTRUCTION = 4000;
+  // 返事が出力の上限（MAX_TOKENS）で切れたら、続きを頼んでつなぐ回数（#49）。最初の 1 回と合わせて最大 3 回送る。
+  const MAX_CONTINUE = 2;
+  const CONTINUE_PROMPT = "返事が出力の上限で途中で切れました。前置きや説明、コードの囲みの書き出し（```html）を付けず、切れた文字のすぐ続きから書いてください。前に書いた所は繰り返さないでください。HTML を書き終えたら ``` で閉じてください。";
   const DEFAULT_MODEL = "claude-sonnet-5-5";
   // せどり帳の「AI で読み取る」と同じ並び（2026-12-01 の名前）。ほかは設定の「その他」で書く。
   const MODELS = [
@@ -38,6 +53,7 @@
     "- 1 回の遊びは短く（15 秒から 1 分ほど）、終わったらタップでもう一度遊べるようにする。",
     "- 作り変えのときは、指示されていない所は残す・壊さない。",
     "- 画面の文は日本語。",
+    "- コードは短く保つ（長いコメントや空行を減らし、同じ処理はまとめる）。",
     "- コードの囲みの前に、何を変えたかを 3 行までで書く。"
   ].join("\n");
 
@@ -69,15 +85,48 @@
         "anthropic-version": "2023-06-01",
         "anthropic-dangerous-direct-browser-access": "true"
       },
-      body: { model, max_tokens: o.maxTokens || MAX_TOKENS, system: o.system || SYSTEM, messages: [{ role: "user", content: user }] }
+      body: { model, max_tokens: o.maxTokens || MAX_TOKENS, system: o.system || SYSTEM, messages: o.messages || [{ role: "user", content: user }] }
     };
   }
 
-  /** Messages API の返事から文を取り出す。途中で切れたときは投げる。 */
-  function readText(v) {
+  // 出力の上限で切れたときの説明（#49）。送ったファイルの大きさや時間切れではなく、AI が 1 回に書ける量を超えたということ。
+  const CUT_MESSAGE = "AI の返事が長すぎて、続きを頼んでも書き終わりませんでした（1 回に書ける量の上限 × " + (MAX_CONTINUE + 1) +
+    " 回）。作品は作っていません。指示を小さく分けるか、「新しく作る」でもっと小さなゲームにしてください";
+
+  /** Messages API の返事から文と、出力の上限で切れたか（cut）を取り出す（#49）。 */
+  function readReply(v) {
     v = v || {};
-    if (v.stop_reason === "max_tokens") throw new Error("AI の返事が長すぎて途中で切れました。指示を小さく分けるか、ほかのモデルで試してください");
-    return (Array.isArray(v.content) ? v.content : []).map((b) => (b && b.type === "text" && typeof b.text === "string" ? b.text : "")).join("");
+    const text = (Array.isArray(v.content) ? v.content : []).map((b) => (b && b.type === "text" && typeof b.text === "string" ? b.text : "")).join("");
+    return { text, cut: v.stop_reason === "max_tokens" };
+  }
+
+  /** Messages API の返事から文を取り出す。途中で切れたときは投げる（続きを頼まない呼び方。10 問テストの見立てなど）。 */
+  function readText(v) {
+    const r = readReply(v);
+    if (r.cut) throw new Error("AI の返事が長すぎて途中で切れました（AI が 1 回に書ける量の上限に着いた）。指示を小さく分けるか、ほかのモデルで試してください");
+    return r.text;
+  }
+
+  /** 切れた返事の続きを頼むときの messages（#49）。前の返事を assistant に置き、続きを頼む。 */
+  function continueMessages(user, partial) {
+    return [
+      { role: "user", content: user },
+      { role: "assistant", content: String(partial).replace(/\s+$/, "") },
+      { role: "user", content: CONTINUE_PROMPT }
+    ];
+  }
+
+  /** 続きを前の文につなぐ（#49）。頼んでも付いてくる囲みの書き出しを外し、前の終わりと重なる所（20 字以上）は 1 つにする。 */
+  function joinContinuation(prev, more) {
+    prev = String(prev);
+    more = String(more).replace(/^\s*```html[^\n]*\n/, "");
+    // 送るときは終わりの空白を外している（API の決まり）ので、重なりは外した形で探す。外した空白はそのまま残す
+    const head = prev.replace(/\s+$/, "");
+    const max = Math.min(2000, head.length, more.length);
+    for (let k = max; k >= 20; k--) {
+      if (head.endsWith(more.slice(0, k))) return head + more.slice(k);
+    }
+    return prev + more;
   }
 
   /** AI の返事から「何を変えたか」と HTML を取り出す。取り出せなければ投げる。 */
@@ -251,7 +300,9 @@
   }
 
   const api = {
+    APP_VERSION, parseSwVersion, shortVersion,
     ENDPOINT, MAX_HTML, MAX_TOKENS, MAX_INSTRUCTION, DEFAULT_MODEL, MODELS, CREW, SYSTEM,
+    MAX_CONTINUE, CONTINUE_PROMPT, CUT_MESSAGE, readReply, continueMessages, joinContinuation,
     modelLabel, validModel, validKey, userMessage, buildRequest, readText, splitReply, makeVersion, nextN, versionLabel, originLabel,
     DEFAULT_LIMIT, DEFAULT_LOCK_MIN, validLimit, validLockMin, normLock, settleLock, lockInfo, countChange, quizCut, clock,
     PRICES, DEFAULT_BUDGET, validBudget, priceOf, costOf, maxCostOf, normSpend, addSpend, budgetInfo, usd
