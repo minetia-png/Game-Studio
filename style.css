@@ -364,3 +364,6 @@ button.big { box-shadow: 0 2px 8px rgba(201, 127, 22, .35); }
   .stageWarn { background: #3a1f1a; }
   fieldset { border-color: #4a3c2f; }
 }
+
+/* 新しい版の知らせ（#88）: 新しい Service Worker に入れ替わったら上に出す。押すと開き直す */
+.updateBar { position: fixed; top: calc(8px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 60; width: auto; max-width: calc(100% - 24px); margin: 0; padding: 10px 16px; border: 0; border-radius: 999px; background: #5e3a17; color: #fff; font: inherit; font-weight: 700; box-shadow: 0 4px 14px rgba(0, 0, 0, .35); }

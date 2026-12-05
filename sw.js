@@ -3,11 +3,12 @@
 // 出すのは取り置きを先に（つながらない所でもすぐ開く）。裏で新しいものを取り、次に開いたときから使う。
 // FILES や中身を変えたら VERSION を上げる（古い取り置きを消して、新しいものを取り直す）。
 "use strict";
-const VERSION = "crypto_lab_game-v24";   // core.js の APP_VERSION と同じにする
+const VERSION = "crypto_lab_game-v33";   // core.js の APP_VERSION と同じにする
 const FILES = ["./", "index.html", "core.js", "quiz.js", "base_game.js", "app.js", "style.css", "manifest.webmanifest", "icon.svg", "icon-maskable.svg"];
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  // 取り置きに入れるファイルは、HTTP の取り置きを通さずにネットから取る（#88。古い中身のまま新しい版の取り置きができるのを防ぐ）
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (e) => {

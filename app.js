@@ -40,8 +40,9 @@
       const t = d.transaction(store, mode);
       const r = fn(t.objectStore(store));
       t.oncomplete = () => resolve(r && "result" in r ? r.result : undefined);
-      t.onerror = () => reject(t.error);
-      t.onabort = () => reject(t.error);
+      // 1 つの書き込みが失敗したときは t.error がまだ null のことがある。null で断ると、受けた側の err.message で落ちて知らせが出ない（#82）
+      t.onerror = (ev) => reject(t.error || (ev && ev.target && ev.target.error) || new Error("この端末に書き込めませんでした（IndexedDB）"));
+      t.onabort = () => reject(t.error || new Error("この端末への書き込みが取り消されました（IndexedDB）"));
     });
   }
   async function kvGet(k) {
@@ -190,6 +191,9 @@
     const form = $("askForm");
     if (form.requestSubmit) form.requestSubmit();
     else form.dispatchEvent(new Event("submit", { cancelable: true }));
+    // 送らずに戻ったとき（API キーが無い・予算・ロックなど。送るときは busy がすぐ立つ）は、印を残さない。
+    // 残すと、次に自分で送ったときに作り方が「作り変える」に替わる（#82）
+    if (!busy) genreAsk = false;
   }
   function startGame() {
     const v = current();
@@ -450,25 +454,28 @@
       const v = C.makeVersion(C.nextN(versions), {
         at: new Date().toISOString(), model, mode, from: from.n, instruction, note: reply.note, html: reply.html
       });
-      await putVersion(v);
+      // この端末に保存できなくても（容量など）、作れたゲームは捨てない。開いている間は遊べる（前は、保存で落ちると作品ごと無くなった。#82）
+      let saveErr = null;
+      try { await putVersion(v); } catch (e) { saveErr = e; }
       versions.push(v);
-      await setCurrent(v.n);
+      try { await setCurrent(v.n); } catch (e) { saveErr = saveErr || e; }
       $("instruction").value = "";
       $("status").textContent = "";
       // 作れた回数を数える。上限に着いたらロックして、その演出を出す（Issue #41）
       const wasLocked = !!C.settleLock(lockState, Date.now()).lockUntil;
       lockState = C.countChange(lockState, settings.limit, settings.lockMin, Date.now());
-      await kvPut("lock", lockState);
+      await kvPut("lock", lockState).catch((e) => { saveErr = saveErr || e; });
       // ジャンルのボタンから作ったら（#72）、次に書く指示はその作品の作り変えになるよう、作り方を「作り変える」に戻す
       if (genreAsk) for (const r of document.querySelectorAll('input[name="mode"]')) r.checked = r.value === "change";
       show("play");
+      if (saveErr) $("askError").textContent = "⚠️ 作ったゲームをこの端末に保存できませんでした（開いている間だけ遊べます）: " + String((saveErr && saveErr.message) || saveErr);
       if (lockState.lockUntil && !wasLocked) {
         showFx("lock", "ロック！", "🔨×" + settings.limit + " → ⏳ " + settings.lockMin + " 分\n🔓 " +
           hhmm(lockState.lockUntil) + "\n「つくる」の 🎓 10 問テストで早く解ける");
       }
     } catch (err) {
       $("status").textContent = "";
-      $("askError").textContent = String(err.message || err);
+      $("askError").textContent = String((err && err.message) || err);
     } finally {
       clearInterval(tick);
       busy = false;
@@ -1128,11 +1135,35 @@
   }
   $("checkVer").addEventListener("click", checkVersion);
 
+  // ---- 新しい版を自分で見つける（#88）----
+  // iPhone のホーム画面から開いた app は、裏から戻るだけでページを読み直さないので、新しい版を見に行くきっかけが無い。
+  // 開いたとき・表に戻ったときに自分の sw.js を見に行き（同じ住所だけ）、新しい Service Worker に入れ替わったら「更新」のボタンを出す。
+  // 遊んでいる途中・書いている途中で勝手に開き直さないよう、開き直すのはボタンを押したときだけ。
+  function showUpdateBar() {
+    if (document.getElementById("updateBar")) return;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.id = "updateBar";
+    b.className = "updateBar";
+    b.textContent = "🆕 新しい版があります。押すと更新します";
+    b.addEventListener("click", () => location.reload());
+    document.body.appendChild(b);
+  }
+  function watchUpdate() {
+    if (!("serviceWorker" in navigator) || location.protocol === "file:") return;
+    const sw = navigator.serviceWorker;
+    let had = !!sw.controller;   // はじめて入れたときの入れ替わりでは知らせない
+    sw.addEventListener("controllerchange", () => { if (had) showUpdateBar(); had = true; });
+    sw.register("sw.js").then((reg) => {
+      const look = () => { if (document.visibilityState === "visible") reg.update().catch(() => {}); };
+      document.addEventListener("visibilitychange", look);
+      window.addEventListener("pageshow", look);
+    }).catch(() => {});
+  }
+
   // ---- はじめ ----
   async function start() {
-    if ("serviceWorker" in navigator && location.protocol !== "file:") {
-      navigator.serviceWorker.register("sw.js").catch(() => {});
-    }
+    watchUpdate();
     await load();
     if (voice.ok()) speechSynthesis.getVoices();   // 声の一覧を先に読み込ませる
     setInterval(tickLock, 1000);
