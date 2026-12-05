@@ -190,6 +190,19 @@
   <!-- 10 問テスト（Issue #41）: ロック中に 1 問ずつ出し、最後に採点・ロックを縮める・まちがえた問題の解説 -->
   <section id="quizView" class="view page" data-screen="studio.quiz" hidden>
     <div id="quizAsk"></div>
+    <!-- まちがえた問題の解説（#52 の返事）: 10 問を答えたら、すぐ 1 問目の解説から。1 問ずつの一方通行で、
+         カードのいちばん下まで読むと「OK」が押せ、押すと次へ。最後の OK で採点とロックの短縮へ進む -->
+    <div id="quizExplain" hidden>
+      <div class="row explainBar" id="explainTools">
+        <h2 id="explainHead" title="まちがえた問題の解説">📖 解説 <span class="exPos" id="exPos" aria-live="polite"></span></h2>
+        <button type="button" id="readAll" class="iconBtn" title="この解説を読む" aria-label="この解説を読む">🔊 読む</button>
+        <button type="button" id="readStop" class="iconBtn" title="止める" aria-label="止める">■ 止める</button>
+      </div>
+      <div class="dots" id="exDots"></div>
+      <p class="note" id="exGoal"></p>
+      <p class="note" id="voiceMsg"></p>
+      <ol id="explainList" class="explain"></ol>
+    </div>
     <div id="quizResult" hidden>
       <p class="scoreLine"><b id="scoreNum">0</b><span> / 10 点</span></p>
       <p class="scoreMsg" id="scoreMsg"></p>
@@ -208,23 +221,6 @@
       </div>
       <p class="note" id="levelText"></p>
       <p class="note" id="aiText" aria-live="polite"></p>
-      <!-- まちがえた問題の解説（#47 で見出しとボタンを絵に。名前は title と aria-label） -->
-      <div class="row explainBar" id="explainTools" hidden>
-        <h2 id="explainHead" hidden title="まちがえた問題の解説">❌ → ⭕ 解説</h2>
-        <button type="button" id="readAll" class="iconBtn" title="解説を順に全部読む" aria-label="解説を順に全部読む">🔊 全部読む</button>
-        <button type="button" id="readStop" class="iconBtn" title="止める" aria-label="止める">■ 止める</button>
-      </div>
-      <p class="note" id="voiceMsg"></p>
-      <!-- 解説は 1 問ずつ出す（#52）。◀ ▶ か左右のスワイプで前後へ。点は何問目か（読んだ問題は濃い色） -->
-      <div class="exNav" id="exNav" hidden>
-        <div class="dots" id="exDots"></div>
-        <div class="exNavRow">
-          <button type="button" id="exPrev" class="iconBtn" title="前の解説" aria-label="前の解説">◀ まえ</button>
-          <b class="exPos" id="exPos" aria-live="polite"></b>
-          <button type="button" id="exNext" class="iconBtn" title="次の解説" aria-label="次の解説">つぎ ▶</button>
-        </div>
-      </div>
-      <ol id="explainList" class="explain" title="左右にスワイプで前・次の解説"></ol>
       <div class="row">
         <button type="button" id="quizAgain" class="iconBtn" title="もう一度テスト" aria-label="もう一度テスト">🔁 もう一度</button>
         <button type="button" id="quizBack" class="iconBtn" title="つくるへ戻る" aria-label="つくるへ戻る">↩ つくる</button>

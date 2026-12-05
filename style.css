@@ -164,12 +164,14 @@ button.ghost { background: transparent; font-size: 14px; padding: 6px 10px; }
 .cut { font-size: 22px; font-weight: 800; color: #1f7a3a; }
 .cut.float { animation: floatUp 1.1s ease-out both; }
 
-.explain { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 12px; touch-action: pan-y; }   /* 横のスワイプはページでなく解説の前後に使う（#52） */
+.explain { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 12px; }
 .explain .ex { background: #fff; border: 1px solid #e2d6c6; border-radius: 12px; padding: 10px 12px; }
-.explain .ex.read { border-color: #1f7a3a; box-shadow: 0 0 0 1px #1f7a3a; }   /* 解説を読んだ（#41 の返事） */
-.explain .ex.fromRight { animation: cardFromRight .3s ease-out both; }
-.explain .ex.fromLeft { animation: cardFromLeft .3s ease-out both; }
-.explain .ex.seen .line { animation: none; }   /* 戻ってきたカードは行を出し直さない */
+.explain .ex.read { border-color: #1f7a3a; box-shadow: 0 0 0 1px #1f7a3a; }   /* OK を押した（#52 の返事） */
+.explain .ex.fromRight { animation: cardFromRight .3s ease-out both; }   /* 次のカードは右から入る（一方通行） */
+.explain .exOk { display: block; width: 100%; margin-top: 14px; }
+.explain .exHint { text-align: center; margin: 4px 0 0; }
+#quizExplain .dots { margin: 6px 0 4px; }
+#quizExplain .explainBar { margin-top: 4px; }
 .explain .line { margin: 8px 0; line-height: 1.7; animation: slideIn .45s ease-out both; }
 .explain .exq { font-weight: 700; font-size: 17px; }
 .explain .exChoices { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -181,10 +183,6 @@ button.ghost { background: transparent; font-size: 14px; padding: 6px 10px; }
 .explain .exChoices .right { color: #1f7a3a; font-weight: 700; background: #e5f4e8; }
 .explain .exChoices .other { color: #6b5a48; }
 .explain .kai { background: #f3efe8; border-left: 4px solid #5e3a17; border-radius: 6px; padding: 8px 10px; }
-.explain .exTools { margin-top: 10px; }
-.exNav { margin: 10px 0 6px; }
-.exNav .dots { margin: 0 0 8px; }
-.exNavRow { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .exPos { font-size: 18px; font-variant-numeric: tabular-nums; }
 .explain .mine { color: #b3261e; }
 .explain .right { color: #1f7a3a; font-weight: 700; }
@@ -222,7 +220,6 @@ button.ghost { background: transparent; font-size: 14px; padding: 6px 10px; }
 @keyframes shake { 0%, 100% { transform: none; } 20% { transform: translateX(-8px) rotate(-4deg); } 40% { transform: translateX(7px) rotate(3deg); } 60% { transform: translateX(-5px); } 80% { transform: translateX(3px); } }
 @keyframes glow { from { fill: #e9a23b; } 50% { fill: #ffe08a; } to { fill: #8fd18f; } }
 @keyframes cardFromRight { from { transform: translateX(40px); opacity: 0; } to { transform: none; opacity: 1; } }
-@keyframes cardFromLeft { from { transform: translateX(-40px); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes burst { 0% { transform: translate(-50%, -50%) scale(.3); opacity: 0; } 20% { opacity: 1; } 100% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(1.1); opacity: 0; } }
 
 /* 頼む相手の 3 人（Issue #44） */
