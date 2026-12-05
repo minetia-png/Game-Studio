@@ -242,7 +242,42 @@ p.field { margin-bottom: 6px; }
 .moreModel { margin: 6px 0 4px; font-size: 14px; }
 .moreModel summary { cursor: pointer; color: #1b6fb3; }
 
+/* 作っている間のカード（#72 の返事）: 送る欄のかわりに大きく出し、動いていることが分かるように 🤖 がたたき続ける */
+.making { margin: 4px 0 12px; padding: 16px 14px; border: 2px solid #5e3a17; border-radius: 16px; background: #fff7e8; text-align: center; animation: pop .35s ease-out both; }
+.mkScene { position: relative; height: 84px; font-size: 56px; line-height: 84px; }
+.mkBot { display: inline-block; animation: breathe 1.4s ease-in-out infinite; }
+.mkHammer { display: inline-block; font-size: 40px; transform-origin: 80% 80%; animation: hammer .6s ease-in-out infinite; }
+.mkSpark { position: absolute; font-size: 18px; opacity: 0; animation: twinkle 1.8s ease-in-out infinite; }
+.mkSpark.s1 { left: 22%; top: 8px; } .mkSpark.s2 { right: 22%; top: 2px; animation-delay: .6s; } .mkSpark.s3 { right: 30%; bottom: 6px; animation-delay: 1.2s; }
+.mkWhat { margin: 4px 0 0; font-size: 15px; color: #5e3a17; font-weight: bold; }
+.mkTitle { margin: 2px 0 8px; font-size: 20px; font-weight: bold; }
+.mkTitle::after { content: ""; display: inline-block; width: 1.2em; text-align: left; animation: dots 1.2s steps(4) infinite; }
+.mkSteps { display: flex; justify-content: center; gap: 6px; margin: 0 0 10px; padding: 0; list-style: none; font-size: 14px; }
+.mkSteps li { padding: 4px 8px; border-radius: 999px; background: #eee5d6; color: #8a7a66; }
+.mkSteps li.on { background: #5e3a17; color: #fff; animation: breathe 1.4s ease-in-out infinite; }
+.mkSteps li.ok { background: #4f9a5b; color: #fff; }
+.mkBar { height: 12px; border-radius: 6px; background: #eee5d6; overflow: hidden; }
+.mkBar span { display: block; height: 100%; width: 3%; border-radius: 6px; transition: width 1s linear;
+  background: repeating-linear-gradient(45deg, #e9a23b 0 10px, #f5c46e 10px 20px); background-size: 28px 28px; animation: stripes .8s linear infinite; }
+.mkTime { margin: 8px 0 0; font-size: 15px; }
+.mkTime b { font-size: 20px; }
+.mkHint { color: #8a7a66; font-size: 13px; }
+.mkNote { margin: 6px 0 0; }
+.making.done { border-color: #1f7a3a; background: #eef8ef; }
+.making.done .mkTitle::after, .making.fail .mkTitle::after { content: none; }
+.making.done .mkHammer, .making.fail .mkHammer, .making.done .mkBot, .making.fail .mkBot { animation: none; }
+.making.done .mkScene { animation: bump .5s ease-out; }
+.making.done .mkBar span { width: 100% !important; background: #4f9a5b; animation: none; }
+.making.fail { border-color: #b3261e; background: #fdecea; }
+.making.fail .mkBar span { background: #c0392b; animation: none; }
+#mkClose { margin-top: 8px; min-width: 120px; }
+@keyframes hammer { 0%, 100% { transform: rotate(-35deg); } 50% { transform: rotate(25deg); } }
+@keyframes twinkle { 0%, 100% { opacity: 0; transform: scale(.5); } 50% { opacity: 1; transform: scale(1.2); } }
+@keyframes stripes { from { background-position: 0 0; } to { background-position: 28px 0; } }
+@keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+
 @media (prefers-reduced-motion: reduce) {
+  .making, .making *, .mkTitle::after,
   .persona.on svg,
   .fx *, .lock, .ringIcon, .dot.now, .qtext, .choice, .explain .line, .explain .ex, .scoreLine b.bump, .cut.float { animation-duration: .01s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; }
 }
@@ -269,7 +304,7 @@ p.field { margin-bottom: 6px; }
 @media (min-width: 900px) {
   .page { padding-left: 32px; padding-right: 32px; }
   #changeView { max-width: 1040px; display: grid; grid-template-columns: minmax(0, 1fr) 340px; grid-template-rows: auto auto 1fr; column-gap: 32px; align-content: start; }
-  #changeView > #lockPanel, #changeView > #askForm { grid-column: 1; grid-row: 1 / span 3; align-self: start; }
+  #changeView > #lockPanel, #changeView > #askForm, #changeView > #making { grid-column: 1; grid-row: 1 / span 3; align-self: start; }
   #changeView > .pickRow { grid-column: 2; grid-row: 1; margin-top: 12px; }
   #changeView > #budgetPanel { grid-column: 2; grid-row: 2; align-self: start; }
   #historyView { max-width: 1100px; }

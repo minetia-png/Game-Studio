@@ -407,6 +407,55 @@
     });
   }
 
+  // ---- 作っている間のカード（#72 の返事「作っているのか、ただ移っただけなのか分かりにくい」） ----
+  // 送ったら、送る欄を隠して大きなカードを出す: 何を作っているか・段（送った → 作っている → できあがり）・秒・目安の棒。
+  // 棒は返事の進み具合を知る道が無い（返事は最後にまとめて来る）ので、かかった時間からの目安（95% で止まる）。
+  const making = {
+    begin(what) {
+      const box = $("making");
+      box.classList.remove("done", "fail");
+      box.hidden = false;
+      $("askForm").hidden = true;
+      $("mkWhat").textContent = what;
+      $("mkTitle").textContent = "AI がゲームを作っています";
+      $("mkErr").textContent = "";
+      $("mkClose").hidden = true;
+      $("mkNote").hidden = false;
+      $("mkS1").className = "ok";
+      $("mkS2").className = "on";
+      $("mkS3").className = "";
+      this.tick(0, 0, 0);
+      try { box.scrollIntoView({ block: "start" }); } catch (e) { /* 何もしない */ }
+    },
+    tick(sec, step, resentN) {
+      $("mkSec").textContent = String(sec);
+      $("mkBarIn").style.width = (3 + 92 * (1 - Math.exp(-sec / 70))).toFixed(1) + "%";
+      $("mkExtra").textContent = (step ? "➕ 続きを頼んでいる " + step + "/" + C.MAX_CONTINUE : "") + (resentN ? " 🔁 送り直し " + resentN : "");
+    },
+    done() {
+      $("making").classList.add("done");
+      $("mkTitle").textContent = "🎉 できた！";
+      $("mkS2").className = "ok";
+      $("mkS3").className = "ok";
+      $("mkNote").hidden = true;
+      try { sfx.good(); } catch (e) { /* 音なしで続ける */ }
+    },
+    fail(msg) {
+      $("making").classList.add("fail");
+      $("mkTitle").textContent = "😢 うまく作れませんでした";
+      $("mkS2").className = "";
+      $("mkNote").hidden = true;
+      $("mkErr").textContent = msg;
+      $("mkClose").hidden = false;
+      try { sfx.bad(); } catch (e) { /* 音なしで続ける */ }
+    },
+    end() {
+      $("making").hidden = true;
+      fillLock();   // 送る欄を戻す（ロック中ならロックの欄のまま）
+    }
+  };
+  $("mkClose").addEventListener("click", () => making.end());
+
   let resent = 0;   // 画面が隠れた間に通信が切れて、送り直した回数（#74。送るたびに 0 に戻す）
   let busy = false;
   let genreAsk = false;   // いま送っているのが「🤖 AI に作ってもらう」のジャンルのボタンからか（#72）
@@ -441,7 +490,12 @@
       // ほかのアプリへ切り替えて通信が切れ、送り直したら 🔁 と回数を添える（#74）
       $("status").textContent = "🤖🔨 " + Math.round((Date.now() - started) / 1000) + " 秒…" + (step ? " ➕" + step + "/" + C.MAX_CONTINUE : "") +
         (resent ? " 🔁" + resent : "");
+      making.tick(Math.round((Date.now() - started) / 1000), step, resent);
     }, 1000);
+    // 何を作っているかをカードの上に（#72 の返事）。ジャンルのボタンからなら、そのジャンル
+    const genreM = /^ジャンル「([^」]+)」/.exec(instruction);
+    making.begin(genreAsk && genreM ? "🎮 「" + genreM[1] + "」の 3D ゲーム"
+      : mode === "new" ? "✨ 新しいゲーム" : "✏️ 作品 " + current().n + " を作り変え");
     $("status").title = "AI が作っています。数分かかることがあります。この画面のまま待ってください（ほかのアプリへ切り替えて通信が切れたら、戻ったときに送り直します 🔁）";
     $("status").textContent = "🚀…";
     try {
@@ -467,6 +521,11 @@
       await kvPut("lock", lockState).catch((e) => { saveErr = saveErr || e; });
       // ジャンルのボタンから作ったら（#72）、次に書く指示はその作品の作り変えになるよう、作り方を「作り変える」に戻す
       if (genreAsk) for (const r of document.querySelectorAll('input[name="mode"]')) r.checked = r.value === "change";
+      // できたことを 1 秒ほど見せてから遊ぶ画面へ（#72 の返事。前は黙って移っていた）
+      clearInterval(tick);
+      making.done();
+      await new Promise((ok) => setTimeout(ok, 1200));
+      making.end();
       show("play");
       if (saveErr) $("askError").textContent = "⚠️ 作ったゲームをこの端末に保存できませんでした（開いている間だけ遊べます）: " + String((saveErr && saveErr.message) || saveErr);
       if (lockState.lockUntil && !wasLocked) {
@@ -476,6 +535,8 @@
     } catch (err) {
       $("status").textContent = "";
       $("askError").textContent = String((err && err.message) || err);
+      clearInterval(tick);
+      making.fail(String((err && err.message) || err));
     } finally {
       clearInterval(tick);
       busy = false;
@@ -749,7 +810,7 @@
   function fillLock() {
     const info = C.lockInfo(lockState, settings.limit, Date.now());
     $("lockPanel").hidden = !info.locked;
-    $("askForm").hidden = info.locked;
+    $("askForm").hidden = info.locked || !$("making").hidden;   // 作っている間のカードが出ている間は、送る欄を隠したまま（#72 の返事）
     // 作り変えられる回数（#44 の返事でアイコンと数だけにした）: 残りを ● 、使った分を ○ で。10 回を超えるときは数だけ
     $("leftNum").textContent = String(info.left);
     $("leftDots").textContent = settings.limit <= 10 ? "●".repeat(info.left) + "○".repeat(Math.max(0, settings.limit - info.left)) : "";

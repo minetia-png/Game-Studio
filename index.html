@@ -44,6 +44,23 @@
   <!-- ゲーム変更: AI に作り変えを頼む・遊ぶ版を切り替える -->
   <!-- 並び（Issue #44 の返事）: 指示と「AI に送る」・作り変えられる回数 → 誰に頼む → 作り方 → 遊ぶ版を切り替える → 予算 -->
   <section id="changeView" class="view page" data-screen="studio.change" hidden>
+    <!-- 作っている間のカード（#72 の返事）: 送ってから作り終わるまで、送る欄のかわりに出す。何を作っているか・どの段か・秒・目安の棒 -->
+    <div id="making" class="making" hidden>
+      <div class="mkScene" aria-hidden="true">
+        <span class="mkBot">🤖</span><span class="mkHammer">🔨</span>
+        <span class="mkSpark s1">✨</span><span class="mkSpark s2">⭐</span><span class="mkSpark s3">✨</span>
+      </div>
+      <p class="mkWhat" id="mkWhat"></p>
+      <p class="mkTitle" id="mkTitle" aria-live="polite"></p>
+      <ol class="mkSteps" aria-label="進み具合">
+        <li id="mkS1">📨 送った</li><li id="mkS2">🛠️ 作っている</li><li id="mkS3">🎉 できあがり</li>
+      </ol>
+      <div class="mkBar" title="かかった時間からの目安（本当の進み具合ではありません）"><span id="mkBarIn"></span></div>
+      <p class="mkTime"><b id="mkSec">0</b> 秒 <span id="mkExtra"></span> <span class="mkHint">目安 1〜3 分</span></p>
+      <p class="note mkNote" id="mkNote">このまま待ってね。ほかのタブを見ていても作り続けます（アプリを閉じると止まります）</p>
+      <p class="error" id="mkErr" role="alert"></p>
+      <button type="button" id="mkClose" hidden>OK</button>
+    </div>
     <!-- ロックの欄（Issue #41）: 作り変えの回数が上限に着いたら、明けるまでの残りと 10 問テストの入口 -->
     <div id="lockPanel" class="lock" hidden>
       <div class="ringWrap">
