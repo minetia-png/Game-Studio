@@ -6,6 +6,7 @@
   const C = window.CL_GAME;
   const Q = window.CL_QUIZ;   // 10 問テスト（Issue #41）
   const BASE = window.CL_GAME_BASE;
+  const S = window.CL_GAME_SAMPLES || null;   // ジャンルごとのサンプルのゲーム（#90）。読み込めていなければ、前と同じく AI に全部書いてもらう
   const $ = (id) => document.getElementById(id);
   const BASE_VERSION = { n: 0, at: "", model: "", mode: "base", from: null, instruction: "", note: "", html: BASE };
 
@@ -187,7 +188,7 @@
     show("change");
     $("instruction").value = instruction;
     for (const r of document.querySelectorAll('input[name="mode"]')) r.checked = r.value === "new";
-    genreAsk = true;
+    genreAsk = genre;
     const form = $("askForm");
     if (form.requestSubmit) form.requestSubmit();
     else form.dispatchEvent(new Event("submit", { cancelable: true }));
@@ -411,13 +412,16 @@
   // 送ったら、送る欄を隠して大きなカードを出す: 何を作っているか・段（送った → 作っている → できあがり）・秒・目安の棒。
   // 棒は返事の進み具合を知る道が無い（返事は最後にまとめて来る）ので、かかった時間からの目安（95% で止まる）。
   const making = {
-    begin(what) {
+    tau: 70,   // 目安の棒の進む速さ（秒）。サンプルを少し書き換えるだけのときは短い（#90）
+    begin(what, fast) {
+      this.tau = fast ? 10 : 70;
+      $("mkHint").textContent = fast ? "目安 10〜30 秒" : "目安 1〜3 分";
       const box = $("making");
       box.classList.remove("done", "fail");
       box.hidden = false;
       $("askForm").hidden = true;
       $("mkWhat").textContent = what;
-      $("mkTitle").textContent = "AI がゲームを作っています";
+      $("mkTitle").textContent = fast ? "AI がサンプルを仕上げています" : "AI がゲームを作っています";
       $("mkErr").textContent = "";
       $("mkClose").hidden = true;
       $("mkNote").hidden = false;
@@ -429,7 +433,7 @@
     },
     tick(sec, step, resentN) {
       $("mkSec").textContent = String(sec);
-      $("mkBarIn").style.width = (3 + 92 * (1 - Math.exp(-sec / 70))).toFixed(1) + "%";
+      $("mkBarIn").style.width = (3 + 92 * (1 - Math.exp(-sec / this.tau))).toFixed(1) + "%";
       $("mkExtra").textContent = (step ? "➕ 続きを頼んでいる " + step + "/" + C.MAX_CONTINUE : "") + (resentN ? " 🔁 送り直し " + resentN : "");
     },
     done() {
@@ -458,19 +462,22 @@
 
   let resent = 0;   // 画面が隠れた間に通信が切れて、送り直した回数（#74。送るたびに 0 に戻す）
   let busy = false;
-  let genreAsk = false;   // いま送っているのが「🤖 AI に作ってもらう」のジャンルのボタンからか（#72）
+  let genreAsk = false;   // いま送っているのが「🤖 AI に作ってもらう」のジャンルのボタンからなら、そのジャンルの名前（#72）。ちがえば false
   $("askForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     if (busy) return;
     $("askError").textContent = "";
-    const instruction = $("instruction").value.trim();
+    // ジャンルのボタンからで、そのジャンルのサンプルがあれば、サンプルを送って「書き換える所だけ」を返してもらう（#90。返事が短いので早い）
+    const genre = genreAsk;
+    const sample = genre && S ? S.sampleHtml(genre) : null;
+    const instruction = sample ? C.sampleInstruction(genre) : $("instruction").value.trim();
     const mode = document.querySelector('input[name="mode"]:checked').value;
     if (!instruction) { $("askError").textContent = "💬 指示を書いてください"; $("instruction").focus(); return; }
     if (!settings.apiKey) { $("askError").textContent = "🔑 先に「せってい」で API キーを入れてください"; return; }
     if (C.lockInfo(lockState, settings.limit, Date.now()).locked) { fillLock(); return; }
     // 予算（Issue #45）: 使い切ったら送らない。この 1 回でかかりうるいちばん多い額が残りを超えるときも送らない
-    const userText = C.userMessage(mode, current().html, instruction);
-    const maxCost = C.maxCostOf(settings.model, userText);
+    const userText = sample ? C.sampleMessage(genre, sample) : C.userMessage(mode, current().html, instruction);
+    const maxCost = sample ? C.maxCostOf(settings.model, userText, C.SYSTEM_SAMPLE, C.SAMPLE_MAX_TOKENS) : C.maxCostOf(settings.model, userText);
     const bud = C.budgetInfo(spend, settings.budget, maxCost);
     if (bud.over || bud.wouldOver) {
       fillBudget();
@@ -493,18 +500,21 @@
       making.tick(Math.round((Date.now() - started) / 1000), step, resent);
     }, 1000);
     // 何を作っているかをカードの上に（#72 の返事）。ジャンルのボタンからなら、そのジャンル
-    const genreM = /^ジャンル「([^」]+)」/.exec(instruction);
-    making.begin(genreAsk && genreM ? "🎮 「" + genreM[1] + "」の 3D ゲーム"
-      : mode === "new" ? "✨ 新しいゲーム" : "✏️ 作品 " + current().n + " を作り変え");
+    making.begin(genre ? "🎮 「" + genre + "」の 3D ゲーム"
+      : mode === "new" ? "✨ 新しいゲーム" : "✏️ 作品 " + current().n + " を作り変え", !!sample);
     $("status").title = "AI が作っています。数分かかることがあります。この画面のまま待ってください（ほかのアプリへ切り替えて通信が切れたら、戻ったときに送り直します 🔁）";
     $("status").textContent = "🚀…";
     try {
       const from = current();
       const model = settings.model;
-      const reply = C.splitReply(await askGame(userText, (i) => {
-        step = i;
-        $("status").title = "AI の返事が長く、1 回に書ける量で切れたので、続きを頼んでいます（" + i + "/" + C.MAX_CONTINUE + "）";
-      }));
+      // サンプルから（#90）: 返ってきた書き換えの組をサンプルに当てはめる。返事が途中で切れても、そこまでの組を使う。
+      // 1 つも当たらなければ、サンプルのまま作品にする（遊べる物は必ず残る）
+      const reply = sample
+        ? C.applyEdits(sample, C.readReply(await callAi(userText, { system: C.SYSTEM_SAMPLE, maxTokens: C.SAMPLE_MAX_TOKENS })).text)
+        : C.splitReply(await askGame(userText, (i) => {
+          step = i;
+          $("status").title = "AI の返事が長く、1 回に書ける量で切れたので、続きを頼んでいます（" + i + "/" + C.MAX_CONTINUE + "）";
+        }));
       const v = C.makeVersion(C.nextN(versions), {
         at: new Date().toISOString(), model, mode, from: from.n, instruction, note: reply.note, html: reply.html
       });
@@ -1155,7 +1165,7 @@
   // 配ったサイトの sw.js を取り置きを通さずに読み（?fresh は Service Worker も素通しする）、その VERSION と、今動いている core.js の APP_VERSION を比べる。
   // 読むのはこのページと同じ住所のファイルだけ。外へは何も送らない。
   // 新しければ、ページのファイルを取り直し、Service Worker を新しくしてから開き直す。
-  const PAGE_FILES = ["./", "index.html", "core.js", "quiz.js", "base_game.js", "app.js", "style.css", "manifest.webmanifest", "icon.svg"];
+  const PAGE_FILES = ["./", "index.html", "core.js", "quiz.js", "base_game.js", "samples.js", "app.js", "style.css", "manifest.webmanifest", "icon.svg"];
   let checkingVer = false;
   async function checkVersion() {
     if (checkingVer) return;

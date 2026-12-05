@@ -5,7 +5,7 @@
   "use strict";
 
   // アプリのバージョン（#44 の返事）。sw.js の VERSION と同じ文字にする（テストで確かめる）。中身を変えたら両方を上げる。
-  const APP_VERSION = "crypto_lab_game-v35";
+  const APP_VERSION = "crypto_lab_game-v36";
   /** sw.js の中身から VERSION を読む。読めなければ null。 */
   function parseSwVersion(text) {
     const m = /const VERSION = "([^"]+)"/.exec(String(text || ""));
@@ -94,6 +94,65 @@
       "- 3D で描く。外のライブラリ（three.js など）は読めないので、WebGL か canvas に透視投影で自分で描く。奥行きが分かるように、影・遠近・カメラの動きを付ける。\n" +
       "- 音を付ける。BGM と効果音を Web Audio でその場で作る（音のファイルは使わない）。音は最初のタップのあとに鳴らし始め、画面の隅の 🔊 で消す・戻すができるようにする。\n" +
       "- 始めの画面に題名と遊び方を短く出し、タップで始める。";
+  }
+
+  // ---- サンプルのゲームを少し書き換えてもらう（Issue #90） ----
+  // ジャンルのボタンは、前は AI に HTML を全部書かせていた（出力が長く、1〜3 分かかる）。
+  // かかる時間のほとんどは AI が書く量で決まるので、はじめから入れてあるサンプル（samples.js）を送り、
+  // 「書き換える所だけ」を組で返してもらって、この端末でサンプルに当てはめる。返事が短いぶん早い。
+  const SAMPLE_MAX_TOKENS = 3000;
+  const EDIT_OPEN = "<<<<<<< 元", EDIT_MID = "=======", EDIT_CLOSE = ">>>>>>> 新";
+  const SYSTEM_SAMPLE = [
+    "あなたは、スマホのブラウザで遊ぶ 1 枚の HTML のゲームのサンプルを、少しだけ書き換えて別のゲームに仕上げる係です。早く返すことがいちばん大事です。",
+    "HTML の全体は返さないでください。書き換える所だけを、次の形の組で返してください（8 組まで。書き換えたあとの行は合わせて 60 行まで）。",
+    EDIT_OPEN,
+    "（今の HTML にある行を、空白も含めて 1 文字も変えずに写す。HTML の中で 1 か所だけに当たるように、行をまるごと写す）",
+    EDIT_MID,
+    "（置き換えたあとの行）",
+    EDIT_CLOSE,
+    "決まり:",
+    "- 主に、始めのほうの「var CFG = { … }」の中の値（題名 title・遊び方の文 how・絵文字・色・速さ・数・BGM の音の並び bgm）を変えて、ジャンルに合う新しい題名と世界にする。値の名前と形（文字列・数・配列）は変えない。行の終わりの , を落とさない。",
+    "- 余裕があれば、「ゲームの決まり」のコードに小さな工夫を 1 つだけ足してよい（10 行まで）。関数と変数の名前・全体の作りは変えない。JavaScript として正しく動くことを必ず確かめる。",
+    "- 3D の見た目（奥行きのある道）と Web Audio の音は残す。外の URL・通信・localStorage・alert は足さない。",
+    "- 画面の文は日本語。",
+    "- 組の前に、何を変えたかを 2 行までで書く。ほかの説明は書かない。"
+  ].join("\n");
+  /** ジャンルのボタンで作った作品に残す指示の文（さくひん に出る）。GENRES に無いジャンルは null。 */
+  function sampleInstruction(genre) {
+    if (!GENRES.includes(genre)) return null;
+    return "ジャンル「" + genre + "」のサンプルのゲームを、少しだけ書き換えて別のゲームにしてください。\n" +
+      "題名と世界（絵文字・色・文・BGM）を新しくし、手ごたえ（速さ・数）を少し変える。3D の見た目と Web Audio の音は残す。";
+  }
+  /** サンプルを少し書き換えてもらうときに送る文。 */
+  function sampleMessage(genre, html) {
+    return "## サンプルのゲームの HTML\n```html\n" + html + "\n```\n\n## 頼み\n" + sampleInstruction(genre);
+  }
+  /**
+   * 返事の「書き換えの組」を HTML に当てはめる。当たらない組は飛ばす（空白の違いだけなら、前後の空白を外して当てる）。
+   * 1 つも当たらない・当てたら HTML の形が壊れたときは、元のまま返す（サンプルはそのまま遊べる）。
+   * 返すのは { html, note（何を変えたか）, applied（当てた数）, failed（飛ばした数） }。
+   */
+  function applyEdits(html, text) {
+    const src = String(html);
+    const t = String(text || "").replace(/\r\n/g, "\n");
+    const re = /<{5,}[^\n]*\n([\s\S]*?)\n={5,}[ \t]*\n([\s\S]*?)\n?>{5,}[^\n]*/g;
+    let out = src, applied = 0, failed = 0, first = -1, m;
+    while ((m = re.exec(t))) {
+      if (first < 0) first = m.index;
+      let find = m[1], put = m[2];
+      let at = find ? out.indexOf(find) : -1;
+      if (at < 0 && find.trim()) { find = find.trim(); put = put.trim(); at = out.indexOf(find); }
+      if (at < 0) { failed++; continue; }
+      out = out.slice(0, at) + put + out.slice(at + find.length);
+      applied++;
+    }
+    if (applied && (out.length > MAX_HTML || !/<script>[\s\S]*<\/script>/.test(out) || out.indexOf("<canvas") < 0)) {
+      out = src; failed += applied; applied = 0;
+    }
+    let note = (first < 0 ? t : t.slice(0, first)).replace(/```[a-z]*\s*$/, "").trim().slice(0, 300);
+    if (!applied) note = "（AI の書き換えが当てはまらなかったので、サンプルのままです）";
+    else if (failed) note += "\n（当てはまらなかった書き換え " + failed + " つは飛ばしました）";
+    return { html: out, note, applied, failed };
   }
 
   /** 設定と送る文から、送る先・見出し・中身を作る。opt で model・system・maxTokens を替えられる（10 問テストの AI の見立て。#41）。 */
@@ -339,6 +398,7 @@
     MAX_RESEND, shouldResend, LOST_MESSAGE,
     MAX_CONTINUE, CONTINUE_PROMPT, CUT_MESSAGE, readReply, continueMessages, joinContinuation,
     GENRES, pickGenres, genreInstruction,
+    SAMPLE_MAX_TOKENS, SYSTEM_SAMPLE, sampleInstruction, sampleMessage, applyEdits,
     modelLabel, validModel, validKey, userMessage, buildRequest, readText, splitReply, makeVersion, nextN, versionLabel, originLabel,
     DEFAULT_LIMIT, DEFAULT_LOCK_MIN, validLimit, validLockMin, normLock, settleLock, lockInfo, countChange, quizCut, clock,
     PRICES, DEFAULT_BUDGET, validBudget, priceOf, costOf, maxCostOf, normSpend, addSpend, budgetInfo, usd
