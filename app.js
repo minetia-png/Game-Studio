@@ -685,7 +685,7 @@
 
   // ---- 10 問テスト（Issue #41） ----
   let quiz = null;          // { qs, answers, i }
-  let explainParts = [];    // 「全部読む」の並び
+  let explainParts = [];    // 今の解説のカードの読み上げ（「🔊 読む」）
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function startQuiz() {
@@ -693,6 +693,8 @@
     show("quiz");
     quiz = { qs: Q.pickQuiz(Q.BANK, quizState.rating, quizState.recent), answers: [], i: 0 };
     $("quizResult").hidden = true;
+    $("quizExplain").hidden = true;
+    voice.stop();
     renderQuestion();
   }
   $("quizStart").addEventListener("click", startQuiz);
@@ -755,27 +757,37 @@
     const cur = quiz;
     const g = Q.grade(cur.qs, cur.answers);
     const now = Date.now();
-    // ロックを縮めるのは、まちがえた問題の解説を全部「読んだ」にしてから（#41 の返事、2026-12-03）。全問正解ならすぐ
-    const wasLocked = C.lockInfo(lockState, settings.limit, now).locked;
-    const waitRead = wasLocked && g.score > 0 && g.wrong.length > 0;
     quizState = Q.record(quizState, cur.qs, g.score, new Date(now).toISOString(), cur.answers);
     try { await kvPut("quiz", quizState); } catch (e) { /* 保存できなくても、開いている間は覚えている */ }
 
     $("quizAsk").hidden = true;
     $("quizAsk").textContent = "";
+    $("quizResult").hidden = true;
+    $("voiceMsg").textContent = "";
+    $("aiText").textContent = "";
+    aiLevel(cur).catch(() => {});   // 決まった回なら、裏で AI の見立てを頼む（採点の演出は待たない）
+
+    // 答え終えたら、すぐ 1 問目の解説から（#52 の返事、2026-12-05）。1 問ずつの一方通行で、最後の OK のあとに採点と
+    // ロックの短縮（輪が縮む演出と、残りの時間を減らす）へ進む。ロックを縮めるのは解説を全部読んでから（#41 の返事）のまま。
+    // 全問正解（解説なし）なら、すぐ採点へ
+    if (g.wrong.length) {
+      const pre = C.lockInfo(lockState, settings.limit, Date.now());
+      await new Promise((done) => renderExplain(cur, g.wrong, done,
+        pre.locked && g.score ? "🔒 読み終えると −" + C.clock(Math.round(pre.totalMs * g.score / g.total)) : ""));
+      if (quiz !== cur) return;
+    }
+    await showResult(cur, g);
+  }
+
+  // 採点の演出（ドラムロール・点の数え上げ）のあと、ロック中なら点の分だけ縮める
+  async function showResult(cur, g) {
+    const wasLocked = C.lockInfo(lockState, settings.limit, Date.now()).locked;
+    $("quizExplain").hidden = true;
     $("quizResult").hidden = false;
     $("scoreNum").textContent = "0";
     $("scoreMsg").textContent = "採点中…";
     $("cutRow").hidden = true;
-    $("explainHead").hidden = true;
-    $("explainTools").hidden = true;
-    $("explainList").textContent = "";
-    $("exNav").hidden = true;
-    exCur = null;
-    $("voiceMsg").textContent = "";
     $("levelText").textContent = "";
-    $("aiText").textContent = "";
-    aiLevel(cur).catch(() => {});   // 決まった回なら、裏で AI の見立てを頼む（採点の演出は待たない）
     $("quizAgain").hidden = true;
     $("quizView").scrollTop = 0;
 
@@ -788,33 +800,17 @@
     num.classList.add("bump");
     if (g.score === g.total) { sfx.fanfare(); $("scoreMsg").textContent = "全問正解！ 天才か！"; }
     else if (g.score >= Q.TARGET) { sfx.good(); $("scoreMsg").textContent = "よくできました！"; }
-    else { sfx.bad(); $("scoreMsg").textContent = g.score >= 5 ? "おしい！ 解説を読んで、もう一回いこう。" : "むずかしかったね。次は少しやさしくなります。"; }
+    else { sfx.bad(); $("scoreMsg").textContent = g.score >= 5 ? "おしい！ 解説を思い出して、もう一回いこう。" : "むずかしかったね。次は少しやさしくなります。"; }
     // 字を減らした（#47）: 次のむずかしさは ★ の数。言葉は title
     $("levelText").textContent = (wasLocked ? "" : "🔓 ") + "次 " + stars(quizState.rating);
     $("levelText").title = (wasLocked ? "" : "ロックはもう明けていました。") +
       "次のむずかしさ: " + Q.levelLabel(quizState.rating) + "（だいたい " + Q.TARGET + " 点になるように合わせます）";
 
-    if (waitRead) {
-      // まだ縮めない。縮む分を「📖 → −MM:SS」で見せ、解説を全部読んだら applyCut で縮める
+    if (wasLocked) {
       await sleep(450);
       if (quiz !== cur) return;
-      const info = C.lockInfo(lockState, settings.limit, Date.now());
-      $("cutRow").hidden = false;
-      $("quizRingIcon").textContent = "🔒";
-      setRing("quizRing", info.totalMs ? info.remainMs / info.totalMs : 0, true);
-      $("cutText").textContent = "📖 → −" + C.clock(Math.round(info.totalMs * g.score / g.total));
-      $("cutText").title = "まちがえた問題の解説を全部読んで「✅」を押すと、ロックがこれだけ縮みます";
-      $("cutLeft").textContent = "📖 0 / " + g.wrong.length;
-      renderExplain(g.wrong, (k) => {
-        if (quiz !== cur) return;
-        $("cutLeft").textContent = "📖 " + k + " / " + g.wrong.length;
-        if (k === g.wrong.length) applyCut(cur, g).catch(() => {});
-      });
-      return;
+      await applyCut(cur, g);
     }
-    if (wasLocked) await applyCut(cur, g);
-    else $("quizAgain").hidden = true;
-    renderExplain(g.wrong);
   }
 
   // ロックを点の分だけ縮め、輪が縮む演出と音。明けたら錠が開く演出
@@ -876,33 +872,31 @@
     }
   }
 
-  // まちがえた問題の解説（#52 で 1 問ずつのナビにした）。1 枚のカードに 1 問ずつ出し、◀ ▶ か左右のスワイプで前後へ動く。
-  // カードの中: 問題 → 4 つの選び（⭕ 正解・❌ 選んだ答え・それぞれ「なぜちがうか」の一言）→ 📘 くわしい解説 → 🙃 ボケ → 👋 ツッコミ。
-  // onRead を渡すと、各カードに「✅」（読んだ）を付け、押した数を onRead(数) で知らせる（ロックを縮める合図。#41 の返事）。
-  // 「✅」は、そのカードの行が出そろってから押せる。押すと次のまだ読んでいないカードへ進む。そのカードの読み上げを最後まで聞いても「読んだ」になる。
-  let exCur = null;   // { n, i, go(i) }
+  // まちがえた問題の解説（#52。返事で一方通行にした、2026-12-05）。1 枚のカードに 1 問ずつ、1 問目から順に出す。前へは戻らない。
+  // カードの中: 問題 → 4 つの選び（⭕ 正解・❌ 選んだ答え・それぞれ「なぜちがうか」の一言）→ 📘 くわしい解説 → 🙃 ボケ → 👋 ツッコミ → OK。
+  // OK は、行が出そろい、かつカードのいちばん下（OK のボタン）まで画面に入ってから押せる。そのカードの読み上げを最後まで聞いても押せる。
+  // OK を押すと次のカードへ。最後のカードの OK で onDone() を呼ぶ（採点とロックの短縮へ）。
   const EX_STEP = 0.5;   // カードの行が 1 行ずつ出る間（秒）
 
-  function renderExplain(wrong, onRead) {
+  function renderExplain(cur, wrong, onDone, goal) {
     const ol = $("explainList");
-    let readCount = 0;
-    ol.textContent = "";
-    explainParts = [];
-    exCur = null;
-    $("exNav").hidden = true;
-    if (!wrong.length) return;
-    $("explainHead").hidden = false;
-    $("explainTools").hidden = false;
-    const cards = [];
     const dotsBox = $("exDots");
     dotsBox.textContent = "";
-    const dots = [];
-    const nav = { n: wrong.length, i: -1, go };
+    const dots = wrong.map(() => dotsBox.appendChild(el("span", "dot")));
+    $("exGoal").textContent = goal || "";
+    $("quizExplain").hidden = false;
+    showCard(0);
 
-    wrong.forEach((w, idx) => {
+    function showCard(idx) {
+      const w = wrong[idx];
+      const last = idx === wrong.length - 1;
       const q = w.q;
-      const li = el("li", "ex");
-      li.hidden = true;
+      ol.textContent = "";
+      voice.stop();
+      $("voiceMsg").textContent = "";
+      $("exPos").textContent = (idx + 1) + " / " + wrong.length;
+      dots.forEach((d, j) => { d.className = "dot" + (j < idx ? " done" : j === idx ? " now" : ""); });
+      const li = el("li", "ex" + (idx ? " fromRight" : ""));
       let k = 0;
       const line = (node) => { node.classList.add("line"); node.style.animationDelay = (0.15 + EX_STEP * k++).toFixed(2) + "s"; li.appendChild(node); return node; };
       const qLine = line(el("p", "exq", "第 " + w.n + " 問（" + q.cat + "・" + stars(q.lv) + "） " + q.q));
@@ -927,112 +921,58 @@
 
       const mineWhy = w.chosen >= 0 && q.why ? q.why[w.chosen] || "" : "";
       const parts = [
-        { text: "第 " + w.n + " 問。" + q.q + "。", el: qLine, start: () => { if (nav.i !== idx) go(idx); } },
+        { text: "第 " + w.n + " 問。" + q.q + "。", el: qLine },
         mineText ? { text: "あなたの答えは、" + mineText + "。" + mineWhy, el: ul } : null,
         { text: "正解は、" + q.c[q.a] + "。" + (q.kai || ""), el: kaiLine || ul },
         { text: q.boke, pitch: 1.5, rate: 1.1, el: bokeLine },
         { text: q.tsukkomi, pitch: 0.8, rate: 1.15, el: tsukLine }
       ].filter(Boolean);
-      explainParts = explainParts.concat(parts);
+      explainParts = parts;
 
-      const tools = line(el("div", "row exTools"));
-      const b = el("button", "ghost", "🔊 読む");   // 絵に短い札を添える（#47「絵だけにしすぎない」）
-      b.title = "この解説を読む";
-      b.setAttribute("aria-label", "この解説を読む");
-      b.type = "button";
-      b.addEventListener("click", () => sayOrTell(parts, $("voiceMsg")));
-      tools.appendChild(b);
-      const card = { li, shown: false, read: false, ok: null };
-      if (onRead) {
-        const ok = el("button", "ghost readBtn", "✅ 読んだ");
-        ok.type = "button";
-        ok.title = "読んだ（次の解説へ）";
-        ok.setAttribute("aria-label", "この解説を読んだ");
-        ok.disabled = true;   // 行が出そろうまで押せない（はじめて出たときから数える）
-        card.ok = ok;
-        card.enableAfter = Math.round(showAt * 1000);
-        const markRead = (fromBtn) => {
-          if (card.read) return;
-          card.read = true;
-          li.classList.add("read");
-          ok.disabled = true;
-          ok.textContent = "✅ 👍 読んだ";
-          sfx.tap();
-          readCount++;
-          paintDots();
-          onRead(readCount);
-          if (fromBtn) {   // 押したら、次のまだ読んでいない解説へ（全部読んだら、そのまま）
-            const next = cards.findIndex((c, j) => j > idx && !c.read);
-            const any = next >= 0 ? next : cards.findIndex((c) => !c.read);
-            if (any >= 0) setTimeout(() => { if (exCur === nav && nav.i === idx) go(any); }, 450);
-          }
-        };
-        ok.addEventListener("click", () => markRead(true));
-        parts[parts.length - 1].after = () => markRead(false);   // 読み上げを最後まで聞いたら「読んだ」
-        tools.appendChild(ok);
+      // いちばん下の OK。行が出そろい（linesDone）、かつ OK が画面に入った（seenBottom）ら押せる
+      const ok = el("button", "big exOk", last ? "OK ▶ 結果へ" : "OK ▶ 次の解説");
+      ok.type = "button";
+      ok.title = last ? "読んだ（採点とロックの短縮へ）" : "読んだ（次の解説へ）";
+      ok.setAttribute("aria-label", ok.title);
+      ok.disabled = true;
+      const hint = el("p", "note exHint", "⬇ いちばん下まで読むと押せます");
+      let linesDone = false, seenBottom = false, io = null;
+      const check = () => {
+        if (!linesDone || !seenBottom || !ok.disabled || ok.dataset.used) return;
+        ok.disabled = false;
+        hint.textContent = "";
+      };
+      setTimeout(() => { linesDone = true; check(); }, Math.round(showAt * 1000));
+      if ("IntersectionObserver" in window) {
+        io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { seenBottom = true; io.disconnect(); check(); } }, { threshold: 0.9 });
+      } else {
+        seenBottom = true;
       }
-      cards.push(card);
+      // 読み上げを最後まで聞いても、読んだことにする（止めた読み上げは数えない）
+      parts[parts.length - 1].after = () => { linesDone = true; seenBottom = true; check(); };
+      ok.addEventListener("click", () => {
+        if (ok.disabled || ok.dataset.used || quiz !== cur) return;
+        ok.dataset.used = "1";
+        ok.disabled = true;
+        if (io) io.disconnect();
+        voice.stop();
+        sfx.tap();
+        li.classList.add("read");
+        dots[idx].className = "dot done";
+        setTimeout(() => {
+          if (quiz !== cur) return;
+          if (last) { ol.textContent = ""; onDone(); }
+          else showCard(idx + 1);
+        }, 250);
+      });
+      line(ok);
+      line(hint);
       ol.appendChild(li);
-      const d = el("span", "dot");
-      dots.push(d);
-      dotsBox.appendChild(d);
-    });
-
-    function paintDots() {
-      dots.forEach((d, j) => { d.className = "dot" + (cards[j].read ? " done" : "") + (j === nav.i ? " now" : ""); });
+      if (io) io.observe(ok);
+      $("quizView").scrollTop = 0;
+      window.scrollTo(0, 0);
     }
-    function go(i) {
-      if (i < 0 || i >= cards.length || i === nav.i) return;
-      const from = nav.i;
-      if (from >= 0) {
-        cards[from].li.hidden = true;
-        cards[from].li.classList.add("seen");   // 2 回目からは行を 1 行ずつ出し直さない
-      }
-      const c = cards[i];
-      c.li.classList.remove("fromLeft", "fromRight");
-      void c.li.offsetWidth;
-      if (from >= 0) c.li.classList.add(i > from ? "fromRight" : "fromLeft");
-      c.li.hidden = false;
-      if (!c.shown) {
-        c.shown = true;
-        if (c.ok) setTimeout(() => { if (!c.read) c.ok.disabled = false; }, c.enableAfter);
-      }
-      nav.i = i;
-      $("exPos").textContent = (i + 1) + " / " + cards.length;
-      $("exPrev").disabled = i === 0;
-      $("exNext").disabled = i === cards.length - 1;
-      paintDots();
-    }
-    exCur = nav;
-    $("exNav").hidden = false;
-    go(0);
   }
-
-  // ◀ ▶ と、左右のスワイプ・矢印キーで前後の解説へ（#52）。手で動かしたら読み上げは止める
-  function exStep(d) {
-    if (!exCur) return;
-    voice.stop();
-    exCur.go(exCur.i + d);
-  }
-  $("exPrev").addEventListener("click", () => exStep(-1));
-  $("exNext").addEventListener("click", () => exStep(1));
-  (function swipe(box) {
-    let sx = 0, sy = 0, on = false;
-    box.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse" && e.button !== 0) return; on = true; sx = e.clientX; sy = e.clientY; });
-    box.addEventListener("pointercancel", () => { on = false; });
-    box.addEventListener("pointerup", (e) => {
-      if (!on) return;
-      on = false;
-      const dx = e.clientX - sx, dy = e.clientY - sy;
-      if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) * 1.5) exStep(dx < 0 ? 1 : -1);   // 左へはらう＝次、右へ＝前
-    });
-  })($("explainList"));
-  document.addEventListener("keydown", (e) => {
-    if (!exCur || $("quizView").hidden || $("exNav").hidden) return;
-    if (/^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || "")) return;
-    if (e.key === "ArrowLeft") exStep(-1);
-    else if (e.key === "ArrowRight") exStep(1);
-  });
 
   // ---- 最新か確かめる（#44 の返事）----
   // 配ったサイトの sw.js を取り置きを通さずに読み（?fresh は Service Worker も素通しする）、その VERSION と、今動いている core.js の APP_VERSION を比べる。
