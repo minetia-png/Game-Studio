@@ -100,7 +100,30 @@
   // ---- 画面の切り替え（quiz はタブのボタンを持たず、ロックの欄から入る） ----
   const TABS = ["play", "change", "history", "settings", "quiz"];
   let shownTab = "play";
+  // ページのずれと拡大を戻す（#67）: 拡大やずれが残ると、タブの下に空白が出て戻らない。
+  // ページ（html・body）は動かない作りなので、ずれていたら 0 に戻す。拡大は viewport を書き直すと iPhone が等倍に戻す。
+  // 字を打っている間（キーボードが出ている間）は、入力欄が隠れないように触らない。
+  const viewportMeta = document.querySelector('meta[name="viewport"]');
+  function typing() {
+    const a = document.activeElement;
+    return !!a && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && a.type !== "radio") || a.tagName === "SELECT");
+  }
+  function resetView() {
+    if (typing()) return;
+    if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+    const vv = window.visualViewport;
+    if (viewportMeta && vv && vv.scale > 1.01) {
+      const c = viewportMeta.content;
+      viewportMeta.content = c + ", ";
+      viewportMeta.content = c;
+    }
+  }
+  window.addEventListener("scroll", () => { if (!typing()) window.scrollTo(0, 0); }, { passive: true });
+  document.addEventListener("focusout", () => setTimeout(resetView, 100));
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", () => setTimeout(resetView, 300));
+
   function show(tab) {
+    resetView();
     shownTab = tab;
     for (const t of TABS) $(t + "View").hidden = t !== tab;
     for (const b of document.querySelectorAll("[data-tab]")) b.classList.toggle("on", b.dataset.tab === tab);
@@ -122,7 +145,9 @@
   // 足すのは出すときだけで、版の HTML（履歴・AI へ送る中身）は変えない。
   // あわせて、ゲームの中で起きたエラー（読めない書き方・動かない関数）の文を親へ送らせ、ゲームの上に出す
   // （#38 の返事「iPhone ではまだ動かない」: 端末だけで起きる原因を、画面の文から突き止めるため）。
-  const READY_JS = "<script>try{parent.postMessage({clGameReady:1},\"*\");" +
+  // あわせて、ゲームの中も続けて押したときに拡大しないようにする（#67。AI が書いたゲームが touch-action を書いていなくても）。
+  const READY_JS = "<style>html,body{touch-action:manipulation}</style>" +
+    "<script>try{parent.postMessage({clGameReady:1},\"*\");" +
     "window.addEventListener(\"error\",function(e){try{parent.postMessage({clGameError:String(e.message||\"エラー\")+(e.lineno?\"（\"+e.lineno+\" 行）\":\"\")},\"*\")}catch(x){}});" +
     "}catch(e){}<\/script>";
   const WARN_CSP = $("stageWarn").textContent;
@@ -137,13 +162,38 @@
       clearTimeout(readyTimer);
       $("stageWarn").hidden = true;
     }
+    if (e.data.clAiMenuWanted) offerGenres();   // ゲームの中で受け口ができてから頼まれる（#72）
+    if (typeof e.data.clAiGenre === "string") askGenre(e.data.clAiGenre);
     if (typeof e.data.clGameError === "string" && shownTab === "play") {
       $("stageWarn").textContent = "ゲームの中でエラー: " + e.data.clGameError.slice(0, 300);
       $("stageWarn").hidden = false;
     }
   });
+  // 「🤖 AI に作ってもらう」（#72）: 土台のゲーム（作品 0）の始めの画面にだけ、ランダムな 3 つのジャンルを送って出させる。
+  // 押されたら、送ったジャンルのどれかで、遊んでいるのが作品 0 のときだけ、つくる で「新しく作る」として AI に頼む。
+  // AI が作った作品からの知らせは受けない（作品の中の script が勝手に送って予算を使わないように）。
+  let offered = [];
+  function offerGenres() {
+    if (shownTab !== "play" || current().n !== 0) { offered = []; return; }
+    offered = C.pickGenres(3);
+    try { $("stage").contentWindow.postMessage({ clAiMenu: offered }, "*"); } catch (err) { offered = []; }
+  }
+  function askGenre(genre) {
+    if (shownTab !== "play" || current().n !== 0 || !offered.includes(genre) || busy) return;
+    const instruction = C.genreInstruction(genre);
+    if (!instruction) return;
+    offered = [];
+    show("change");
+    $("instruction").value = instruction;
+    for (const r of document.querySelectorAll('input[name="mode"]')) r.checked = r.value === "new";
+    genreAsk = true;
+    const form = $("askForm");
+    if (form.requestSubmit) form.requestSubmit();
+    else form.dispatchEvent(new Event("submit", { cancelable: true }));
+  }
   function startGame() {
     const v = current();
+    offered = [];
     // 字を減らした（#47）: 上の帯は版の見出しだけ。誰が作ったかは title に
     $("playing").textContent = C.versionLabel(v);
     $("playing").title = modelText(v);
@@ -154,6 +204,14 @@
       $("stageWarn").textContent = WARN_CSP;
       $("stageWarn").hidden = false;
     }, 3000);
+    // はじめから入っているゲーム（base_game.js）が読み込めていないとき（取り置きが古い・欠けている など）は、そう知らせる（#71）
+    if (typeof v.html !== "string" || !v.html) {
+      clearTimeout(readyTimer);
+      $("stageWarn").textContent = "はじめから入っているゲームが読み込めていません。ページを開き直すか、せっていの「最新か確かめる」を押してください。";
+      $("stageWarn").hidden = false;
+      $("stage").srcdoc = "";
+      return;
+    }
     $("stage").srcdoc = withReady(v.html);
     setTimeout(() => { try { $("stage").focus(); } catch (e) { /* 何もしない */ } }, 50);
   }
@@ -165,7 +223,7 @@
   }
 
   // ---- ゲーム変更 ----
-  function fillChange() {
+  function fillPick() {
     const sel = $("pick");
     sel.textContent = "";
     for (const v of [BASE_VERSION].concat(versions).reverse()) {
@@ -174,11 +232,14 @@
       o.textContent = (v.n === currentN ? "▶ " : "") + C.versionLabel(v);   // ▶ ＝遊んでいる版（#47）
       sel.appendChild(o);
     }
-    // いつも最新の作品を選んでおく（#44 の返事）。遊んでいる作品には ▶ が付く
-    sel.value = String(versions.length ? Math.max(...versions.map((v) => v.n)) : 0);
+    // 遊んでいる作品（作り変えの元）を選んでおく（#66。前の #44 の返事では、いつも最新を選んでいた）
+    sel.value = String(current().n);
     // 作り方の絵の札は「作品 n」だけ。くわしい名前は title に（#44 の返事。「版」を「作品」と呼ぶことにした）
     $("baseName").textContent = "作品 " + current().n;
     $("baseName").parentElement.parentElement.title = "今遊んでいる作品を作り変える（" + C.versionLabel(current()) + "）";
+  }
+  function fillChange() {
+    fillPick();
     $("askError").textContent = "";
     fillModel();
     fillLock();
@@ -203,9 +264,12 @@
     try { await kvPut("spend", spend); } catch (e) { /* 保存できなくても、開いている間は覚えている */ }
     if (shownTab === "change") fillBudget();
   }
-  $("usePick").addEventListener("click", async () => {
-    await setCurrent(Number($("pick").value));
-    show("play");
+  // 一覧で選んだ時点で、遊ぶ作品と作り変えの元を切り替える（#66。「▶ 遊ぶ」のボタンは外した）。画面は つくる のまま
+  $("pick").addEventListener("change", async () => {
+    const n = Number($("pick").value);
+    if (!byN(n) || busy) { fillPick(); return; }   // 作っている間は元を変えない
+    await setCurrent(n);
+    fillPick();
   });
 
   // ---- 頼む相手（Issue #44）: 3 人のキャラか「ほかのモデル」で選び、選んだらすぐ端末に保存する ----
@@ -289,21 +353,59 @@
 
   async function callAi(user, opt) {
     const r = C.buildRequest(settings, user, opt);
-    let res;
-    try {
-      res = await fetch(r.url, { method: "POST", headers: r.headers, body: JSON.stringify(r.body), credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store" });
-    } catch (e) {
-      // 配ったサイトの決まり（CSP）が Anthropic への通信を許していないときも、ここに来る（ブラウザは理由を JS に教えない。#38 の返事）
-      throw new Error("AI に届きませんでした。ネットにつながっていないか、このページを配ったサイトの決まり（CSP）が Anthropic への通信を許していません: " + e.message);
+    for (let tries = 0; ; tries++) {
+      // ほかのアプリへ切り替えると、スマホは裏に回ったページの通信を切ることがある（iPhone では「Load failed」。#74）。
+      // 待っている間に画面が隠れたかを覚えておき、隠れた間に切れたときだけ、戻ってきてから同じ頼みを送り直す。
+      let hid = document.hidden;
+      const onHide = () => { if (document.hidden) hid = true; };
+      document.addEventListener("visibilitychange", onHide);
+      let res, v, lost = null;
+      try {
+        res = await fetch(r.url, { method: "POST", headers: r.headers, body: JSON.stringify(r.body), credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store" });
+        try { v = await res.json(); } catch (e) {
+          if (res.ok && hid) lost = e;   // 返事を読んでいる途中で切れた
+          else v = {};
+        }
+      } catch (e) {
+        lost = e;
+      } finally {
+        document.removeEventListener("visibilitychange", onHide);
+      }
+      if (lost) {
+        if (C.shouldResend(hid, tries)) {
+          // 送り直しも 1 回分かかるので、予算を超えないかを見てから送る（切れた回の払いは、返事が届かないので数えられない）
+          const maxCost = C.maxCostOf(r.body.model, JSON.stringify(r.body.messages), r.body.system, r.body.max_tokens);
+          if (C.budgetInfo(spend, settings.budget, maxCost).wouldOver) {
+            fillBudget();
+            throw new Error("ほかのアプリへ切り替えている間に、AI との通信が切れました。送り直すと 💰 予算を超えうるので止めました。作品は作っていません");
+          }
+          resent++;
+          await untilVisible();
+          await new Promise((ok) => setTimeout(ok, 1000));   // 戻ってすぐは、通信がまだ使えないことがある
+          continue;
+        }
+        if (hid) throw new Error(C.LOST_MESSAGE);
+        // 配ったサイトの決まり（CSP）が Anthropic への通信を許していないときも、ここに来る（ブラウザは理由を JS に教えない。#38 の返事）
+        throw new Error("AI に届きませんでした。ネットにつながっていないか、このページを配ったサイトの決まり（CSP）が Anthropic への通信を許していません: " + lost.message);
+      }
+      // 返事に使ったトークン数が付いていれば、版が作れなかった回（途中で切れた・HTML が無い）でも払いは出るので数える（Issue #45）
+      if (res.ok && v.usage) await addCost(r.body.model, v.usage);
+      if (!res.ok) throw new Error("AI の返事がエラーでした（" + res.status + "）: " + ((v.error && v.error.message) || "（説明なし）"));
+      return v;
     }
-    const v = await res.json().catch(() => ({}));
-    // 返事に使ったトークン数が付いていれば、版が作れなかった回（途中で切れた・HTML が無い）でも払いは出るので数える（Issue #45）
-    if (res.ok && v.usage) await addCost(r.body.model, v.usage);
-    if (!res.ok) throw new Error("AI の返事がエラーでした（" + res.status + "）: " + ((v.error && v.error.message) || "（説明なし）"));
-    return v;
+  }
+  // 画面が見えるようになるまで待つ（見えていればすぐ。#74）
+  function untilVisible() {
+    return new Promise((ok) => {
+      if (!document.hidden) { ok(); return; }
+      const f = () => { if (!document.hidden) { document.removeEventListener("visibilitychange", f); ok(); } };
+      document.addEventListener("visibilitychange", f);
+    });
   }
 
+  let resent = 0;   // 画面が隠れた間に通信が切れて、送り直した回数（#74。送るたびに 0 に戻す）
   let busy = false;
+  let genreAsk = false;   // いま送っているのが「🤖 AI に作ってもらう」のジャンルのボタンからか（#72）
   $("askForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     if (busy) return;
@@ -329,11 +431,14 @@
     $("send").disabled = true;
     const started = Date.now();
     let step = 0;   // 続きを頼んだ回数（#49）
+    resent = 0;
     const tick = setInterval(() => {
-      // 字を減らした（#47）: 🤖🔨 と秒だけ。数分かかりうることは title に。続きを頼んでいる間は ➕1/2 を添える（#49）
-      $("status").textContent = "🤖🔨 " + Math.round((Date.now() - started) / 1000) + " 秒…" + (step ? " ➕" + step + "/" + C.MAX_CONTINUE : "");
+      // 字を減らした（#47）: 🤖🔨 と秒だけ。数分かかりうることは title に。続きを頼んでいる間は ➕1/2 を添える（#49）。
+      // ほかのアプリへ切り替えて通信が切れ、送り直したら 🔁 と回数を添える（#74）
+      $("status").textContent = "🤖🔨 " + Math.round((Date.now() - started) / 1000) + " 秒…" + (step ? " ➕" + step + "/" + C.MAX_CONTINUE : "") +
+        (resent ? " 🔁" + resent : "");
     }, 1000);
-    $("status").title = "AI が作っています。数分かかることがあります。この画面のまま待ってください";
+    $("status").title = "AI が作っています。数分かかることがあります。この画面のまま待ってください（ほかのアプリへ切り替えて通信が切れたら、戻ったときに送り直します 🔁）";
     $("status").textContent = "🚀…";
     try {
       const from = current();
@@ -354,6 +459,8 @@
       const wasLocked = !!C.settleLock(lockState, Date.now()).lockUntil;
       lockState = C.countChange(lockState, settings.limit, settings.lockMin, Date.now());
       await kvPut("lock", lockState);
+      // ジャンルのボタンから作ったら（#72）、次に書く指示はその作品の作り変えになるよう、作り方を「作り変える」に戻す
+      if (genreAsk) for (const r of document.querySelectorAll('input[name="mode"]')) r.checked = r.value === "change";
       show("play");
       if (lockState.lockUntil && !wasLocked) {
         showFx("lock", "ロック！", "🔨×" + settings.limit + " → ⏳ " + settings.lockMin + " 分\n🔓 " +
@@ -365,6 +472,7 @@
     } finally {
       clearInterval(tick);
       busy = false;
+      genreAsk = false;
       $("send").disabled = false;
     }
   });
@@ -751,6 +859,7 @@
     box.appendChild(list);
     box.appendChild(msg);
     $("quizView").scrollTop = 0;
+    resetView();   // 4 択を続けて押して拡大していたら戻す（#67）
   }
 
   async function finishQuiz() {

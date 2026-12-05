@@ -11,13 +11,25 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>うんこラン</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe6ff; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe6ff; touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
   canvas { display: block; position: fixed; left: 0; top: 0; width: 100%; height: 100%; }
+  #menu { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); width: min(94vw, 420px); box-sizing: border-box; padding: 10px; border-radius: 14px; background: rgba(255,255,255,0.88); box-shadow: 0 2px 10px rgba(0,0,0,0.15); font: bold 15px/1.3 system-ui, sans-serif; color: #2b2118; text-align: center; display: none; }
+  #menu button { font: inherit; min-height: 44px; border-radius: 10px; border: 2px solid #5e3a17; cursor: pointer; touch-action: manipulation; }
+  #start { width: 100%; background: #5e3a17; color: #fff; font-size: 18px; }
+  #ai { margin-top: 10px; display: none; }
+  #ai .row { display: flex; gap: 8px; margin-top: 6px; }
+  #ai .row button { flex: 1; min-width: 0; padding: 4px 6px; background: #fff7e8; color: #5e3a17; }
+  #aiMsg { margin-top: 6px; font-size: 13px; color: #1b6fb3; min-height: 1em; }
+  @media (max-height: 420px) and (orientation: landscape) { #menu { bottom: 6px; padding: 6px 8px; } #ai { margin-top: 6px; } }
   #err { position: fixed; left: 8px; right: 8px; bottom: 8px; padding: 8px 10px; border-radius: 8px; background: #fdecea; color: #8a1c12; font: 13px/1.5 system-ui, sans-serif; white-space: pre-wrap; display: none; }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
+<div id="menu">
+  <button type="button" id="start">▶ スタート</button>
+  <div id="ai"><div>🤖 AI に作ってもらう（3D・音つき）</div><div class="row" id="aiRow"></div><div id="aiMsg"></div></div>
+</div>
 <div id="err"></div>
 <script>
 (function () {
@@ -45,19 +57,28 @@
   // iPhone は、消音のスイッチが入っていると鳴らない。右上の 🔊 か M のキーで消す・戻す。
   var AC = null, master = null, noiseBuf = null, muted = false, VOL = 0.55;
   var bgmOn = false, bgmStep = 0, bgmNext = 0, BEAT = 60 / 150 / 2;   // 150 BPM の 8 分音符
+  // 音が作れない・始まらない端末でも、遊ぶ動きは止めない（#71）。作るのに失敗したら、その後は音なしで遊ぶ（AC は null のまま）。
+  var audioFailed = false;
   function unlock() {
+    if (audioFailed) return;
     if (!AC) {
       var Ctor = window.AudioContext || window.webkitAudioContext;
-      if (!Ctor) return;
-      try { AC = new Ctor(); } catch (e) { AC = null; return; }
-      var comp = AC.createDynamicsCompressor();
-      master = AC.createGain(); master.gain.value = muted ? 0 : VOL;
-      master.connect(comp); comp.connect(AC.destination);
-      noiseBuf = AC.createBuffer(1, AC.sampleRate, AC.sampleRate);
-      var d = noiseBuf.getChannelData(0);
-      for (var i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      if (!Ctor) { audioFailed = true; return; }
+      try {
+        var ac = new Ctor();
+        var comp = ac.createDynamicsCompressor();
+        var mg = ac.createGain(); mg.gain.value = muted ? 0 : VOL;
+        mg.connect(comp); comp.connect(ac.destination);
+        var nb = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+        var d = nb.getChannelData(0);
+        for (var i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+        AC = ac; master = mg; noiseBuf = nb;
+      } catch (e) { AC = null; master = null; noiseBuf = null; audioFailed = true; return; }
     }
-    if (AC.state === "suspended" && AC.resume) AC.resume();
+    if (AC.state !== "running" && AC.resume) {
+      // iPhone では resume が拒まれる（Promise が reject）ことがある。拒まれても次のタップでまた試す
+      try { var p = AC.resume(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* 次のタップでまた試す */ }
+    }
   }
   function ready() { return AC && AC.state === "running" && !muted; }
   function env(t0, dur, vol, attack) {
@@ -163,14 +184,14 @@
   // BGM: 4 小節 32 歩を繰り返す（メロディ・ベース・バスドラム・ハイハット）。0 は休み。
   var MEL = [72, 0, 76, 79, 81, 79, 76, 0, 74, 0, 77, 81, 84, 81, 77, 0, 76, 0, 79, 84, 86, 84, 79, 76, 74, 76, 77, 79, 76, 74, 72, 0];
   var ROOT = [48, 53, 52, 55];
+  // 最初のタップでは、音は指を離したときに始まる（#71）ので、ここでは AC が無くても BGM を「鳴らす」にしておき、音が始まったら bgmTick が鳴らす
   function bgmStart() {
-    if (!AC) return;
-    bgmOn = true; bgmStep = 0; bgmNext = AC.currentTime + 0.25;
+    bgmOn = true; bgmStep = 0; bgmNext = AC ? AC.currentTime + 0.25 : -1;
   }
   function bgmStop() { bgmOn = false; }
   function bgmTick() {
     if (!bgmOn || !AC || AC.state !== "running") return;
-    if (bgmNext < AC.currentTime - 0.1) bgmNext = AC.currentTime + 0.05;   // 眠っていた間の分は鳴らさない
+    if (bgmNext < AC.currentTime - 0.1) bgmNext = AC.currentTime + 0.05;   // 眠っていた間の分・音が始まる前の分は鳴らさない
     while (bgmNext < AC.currentTime + 0.15) {
       if (!muted) {
         var s = bgmStep % 32, t0 = bgmNext, root = ROOT[Math.floor(s / 8)];
@@ -217,15 +238,48 @@
   window.addEventListener("orientationchange", function () { setTimeout(resize, 200); });
   resize();
 
-  function reset() { st = "title"; px = 0; py = GROUND; vy = 0; t = 0; flushT = 0; passed = 0; stepT = 0; }
+  // 始めの画面のボタン（#72）: 「▶ スタート」と、親（ゲーム工房）から頼まれたときだけ「🤖 AI に作ってもらう」のジャンル 3 つ。
+  // ジャンルは親が選んで送ってくる（clAiMenu）。押すと親へジャンルの名前を知らせ（clAiGenre）、親が API キーで新しいゲームを頼む。
+  var menu = document.getElementById("menu");
+  function showMenu(on) { menu.style.display = on ? "block" : "none"; }
+  function inMenu(e) { return !!(e && e.target && e.target.closest && e.target.closest("#menu")); }
+  document.getElementById("start").addEventListener("click", function () {
+    try { unlock(); } catch (err) { /* 音なしで始める */ }
+    if (st === "title") go();
+  });
+  window.addEventListener("message", function (e) {
+    if (e.source !== window.parent || !e.data || !Array.isArray(e.data.clAiMenu)) return;
+    var row = document.getElementById("aiRow");
+    row.textContent = "";
+    e.data.clAiMenu.slice(0, 3).forEach(function (name) {
+      if (typeof name !== "string" || !name || name.length > 20) return;
+      var b = document.createElement("button");
+      b.type = "button";
+      b.textContent = name;
+      b.setAttribute("aria-label", "AI に「" + name + "」の 3D のゲームを作ってもらう");
+      b.addEventListener("click", function () {
+        document.getElementById("aiMsg").textContent = "🤖 「" + name + "」を頼みます…";
+        try { window.parent.postMessage({ clAiGenre: name }, "*"); } catch (err) { showErr(err); }
+      });
+      row.appendChild(b);
+    });
+    document.getElementById("ai").style.display = row.children.length ? "block" : "none";
+  });
+  // 受け口ができたので、親にジャンルを頼む（親が無い・ゲーム工房でないときは何も来ず、ボタンは「▶ スタート」だけ）
+  try { if (window.parent && window.parent !== window) window.parent.postMessage({ clAiMenuWanted: 1 }, "*"); } catch (err) { /* 親が無ければそのまま */ }
+
+  function reset() { st = "title"; px = 0; py = GROUND; vy = 0; t = 0; flushT = 0; passed = 0; stepT = 0; showMenu(true); }
   reset();
 
-  function go() { reset(); st = "run"; try { sfxStart(); bgmStart(); } catch (err) { showErr(err); } }
+  function go() { reset(); st = "run"; showMenu(false); try { sfxStart(); bgmStart(); } catch (err) { showErr(err); } }
+  // 押した合図（#71）: AI が作るゲームと同じく pointer のイベントで受ける（iPhone で動いている作り）。
+  // 前は touchstart も受けて preventDefault していたが、iPhone ではそれでタップが「操作」と数えられず、
+  // 音を始められない・押しても進まない見込みがあったので外した。音は離したとき（pointerup・touchend・click）に始める。
   function tap(e) {
+    if (inMenu(e)) return;   // 始めの画面のボタンは、ボタンの click で受ける（#72）
     var now = performance.now();
     if (now - lastTap < 80) return;
     lastTap = now;
-    try { unlock(); } catch (err) { showErr(err); }
     if (onSoundButton(e)) { toggleMute(); return; }
     if (st === "title") { go(); return; }
     if (st === "run") { if (py >= GROUND) { vy = -JUMP; sfxJump(); } return; }
@@ -238,11 +292,17 @@
     if (box) { box.textContent = "うまく動かない所がありました: " + ((err && err.message) || err); box.style.display = "block"; }
   }
   var unlockSafe = safe(function () { unlock(); });
-  // iPhone では touchstart も受ける（pointerdown と両方来ても、tap の中で 80 ミリ秒以内の 2 回目は数えない）
-  window.addEventListener("touchstart", function (e) { if (e.cancelable) e.preventDefault(); safe(tap)(e.touches && e.touches[0]); }, { passive: false });
-  window.addEventListener("pointerdown", function (e) { e.preventDefault(); safe(tap)(e); });
+  var lastPointer = -1e9;
+  if (window.PointerEvent) {
+    window.addEventListener("pointerdown", function (e) { if (e.isPrimary === false) return; lastPointer = performance.now(); safe(tap)(e); });
+  } else {
+    // pointer のイベントが無い古い端末だけ touchstart で受ける（preventDefault はしない）
+    window.addEventListener("touchstart", function (e) { lastPointer = performance.now(); safe(tap)(e.changedTouches && e.changedTouches[0]); }, { passive: true });
+  }
+  // 念のための受け口: pointerdown・touchstart が来なかったタップだけ click で受ける（来ていれば 700 ミリ秒の中の click は数えない）
+  window.addEventListener("click", safe(function (e) { unlock(); if (performance.now() - lastPointer > 700) tap(e); }));
   window.addEventListener("pointerup", unlockSafe);
-  window.addEventListener("touchend", unlockSafe);
+  window.addEventListener("touchend", unlockSafe, { passive: true });
   window.addEventListener("keydown", safe(function (e) {
     unlock();
     if (e.code === "Space" || e.key === " ") { e.preventDefault(); tap(); }
@@ -372,7 +432,7 @@
     if (st === "title") {
       text("うんこラン", W / 2, 120, 40, "#8b5a2b");
       text("タップでジャンプ。便器までたどり着こう", W / 2, 160, 18);
-      text("タップではじめる", W / 2, 200, 20, "#1b6fb3");
+      text("▶ スタート か タップではじめる", W / 2, 200, 20, "#1b6fb3");
       if (VH > W * 1.1) text("横向きにすると大きく遊べます", W / 2, 236, 15, "#555");
     } else if (st === "crash") {
       text("ぶつかった！", W / 2, 130, 34, "#c0392b");
