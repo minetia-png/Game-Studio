@@ -12,7 +12,7 @@
 <title>うんこラン</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe6ff; touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
-  canvas { display: block; position: fixed; left: 0; top: 0; width: 100%; height: 100%; }
+  canvas { display: block; position: fixed; left: 0; top: 0; width: 100%; height: 100%; cursor: pointer; touch-action: manipulation; }
   #menu { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); width: min(94vw, 420px); box-sizing: border-box; padding: 10px; border-radius: 14px; background: rgba(255,255,255,0.88); box-shadow: 0 2px 10px rgba(0,0,0,0.15); font: bold 15px/1.3 system-ui, sans-serif; color: #2b2118; text-align: center; display: none; }
   #menu button { font: inherit; min-height: 44px; border-radius: 10px; border: 2px solid #5e3a17; cursor: pointer; touch-action: manipulation; }
   #start { width: 100%; background: #5e3a17; color: #fff; font-size: 18px; }
@@ -50,7 +50,9 @@
   // 画面の大きさに合わせる（#38 の返事「iPhone SE で入り切らない」）: 遊ぶ帯（高さ H）を、横は少なくとも MINW だけ見えるように縮める。
   // 縦長の画面では帯が画面の高さより低くなるので、上下の空きに空と土を描き足し、帯を少し下寄りの真ん中に置く（offY）。
   var MINW = 560, VH = 360, offY = 0;
-  var st, px, py, vy, t, flushT, lastTap = 0, endAt = 0, passed = 0, stepT = 0;
+  var st, px, py, vy, t, flushT, lastTap = -1e9, endAt = 0, passed = 0, stepT = 0;
+  var jumpWant = -1e9;   // 跳びたいと押した時刻（着地の少し前に押しても、着地したら跳ぶ。#71 の返事）
+  var ripples = [];      // 押した所に出す丸（押したのが届いたかが目で分かる。#71 の返事）
 
   // ---- 音（Web Audio でその場で作る。音のファイルは使わない。#38 の返事「音を豪華に」） ----
   // スマホは、タップを離したとき（pointerup・touchend）でないと音を出せないので、そこで鳴らし始める。
@@ -268,22 +270,33 @@
   // 受け口ができたので、親にジャンルを頼む（親が無い・ゲーム工房でないときは何も来ず、ボタンは「▶ スタート」だけ）
   try { if (window.parent && window.parent !== window) window.parent.postMessage({ clAiMenuWanted: 1 }, "*"); } catch (err) { /* 親が無ければそのまま */ }
 
-  function reset() { st = "title"; px = 0; py = GROUND; vy = 0; t = 0; flushT = 0; passed = 0; stepT = 0; showMenu(true); }
+  function reset() { st = "title"; px = 0; py = GROUND; vy = 0; t = 0; flushT = 0; passed = 0; stepT = 0; jumpWant = -1e9; showMenu(true); }
   reset();
 
   function go() { reset(); st = "run"; showMenu(false); try { sfxStart(); bgmStart(); } catch (err) { showErr(err); } }
-  // 押した合図（#71）: AI が作るゲームと同じく pointer のイベントで受ける（iPhone で動いている作り）。
-  // 前は touchstart も受けて preventDefault していたが、iPhone ではそれでタップが「操作」と数えられず、
-  // 音を始められない・押しても進まない見込みがあったので外した。音は離したとき（pointerup・touchend・click）に始める。
+  // 押した合図（#71）: touchstart で preventDefault はしない（iPhone でタップが「操作」と数えられなくなるため）。
+  // 音は離したとき（pointerup・touchend・click）に始める。
+  // #71 の返事「スタートのボタンでは始まるが、画面をタップしても跳ばない」: iPhone は、ボタンでない所（canvas）へのタップを
+  // ページ全体（window）の受け口に届けないことがあるので、canvas に直接受け口を付け、cursor: pointer で押せる所の印を付ける。
   function tap(e) {
     if (inMenu(e)) return;   // 始めの画面のボタンは、ボタンの click で受ける（#72）
     var now = performance.now();
     if (now - lastTap < 80) return;
     lastTap = now;
+    addRipple(e, now);
     if (onSoundButton(e)) { toggleMute(); return; }
     if (st === "title") { go(); return; }
-    if (st === "run") { if (py >= GROUND) { vy = -JUMP; sfxJump(); } return; }
+    if (st === "run") { jumpWant = now; tryJump(); return; }
     if ((st === "crash" || st === "clear") && now - endAt > 500) go();
+  }
+  function tryJump() {
+    if (py >= GROUND - 1) { py = GROUND; vy = -JUMP; jumpWant = -1e9; sfxJump(); }
+  }
+  function addRipple(e, now) {
+    if (!e || typeof e.clientX !== "number") return;
+    var k = cv.width / Math.max(1, cv.clientWidth || cv.width);
+    ripples.push({ x: e.clientX * k / scale, y: e.clientY * k / scale, at: now });
+    if (ripples.length > 6) ripples.shift();
   }
   // 音の部品で何か起きても、遊ぶ動き（タップ・こま）は止めない（#38 の返事「iPhone で動かない」）
   function safe(fn) { return function (e) { try { fn(e); } catch (err) { showErr(err); } }; }
@@ -292,15 +305,19 @@
     if (box) { box.textContent = "うまく動かない所がありました: " + ((err && err.message) || err); box.style.display = "block"; }
   }
   var unlockSafe = safe(function () { unlock(); });
-  var lastPointer = -1e9;
-  if (window.PointerEvent) {
-    window.addEventListener("pointerdown", function (e) { if (e.isPrimary === false) return; lastPointer = performance.now(); safe(tap)(e); });
-  } else {
-    // pointer のイベントが無い古い端末だけ touchstart で受ける（preventDefault はしない）
-    window.addEventListener("touchstart", function (e) { lastPointer = performance.now(); safe(tap)(e.changedTouches && e.changedTouches[0]); }, { passive: true });
+  // 受け口は canvas に直接付ける。pointerdown と touchstart の両方を受け（どちらかしか来ない端末があるため）、
+  // 1 回のタップで両方来ても、tap の中で 80 ミリ秒の中の 2 回目は数えない。
+  // mousedown・click は、pointerdown・touchstart が来なかったタップだけ受ける（来ていれば 700 ミリ秒の中は数えない）。
+  var lastDirect = -1e9, lastLate = -1e9;
+  function direct(e) { lastDirect = performance.now(); safe(tap)(e); }
+  function late(e) {
+    var n = performance.now();
+    if (n - lastDirect > 700 && n - lastLate > 400) { lastLate = n; safe(tap)(e); }
   }
-  // 念のための受け口: pointerdown・touchstart が来なかったタップだけ click で受ける（来ていれば 700 ミリ秒の中の click は数えない）
-  window.addEventListener("click", safe(function (e) { unlock(); if (performance.now() - lastPointer > 700) tap(e); }));
+  cv.addEventListener("pointerdown", function (e) { if (e.isPrimary !== false) direct(e); });
+  cv.addEventListener("touchstart", function (e) { direct(e.changedTouches && e.changedTouches[0]); }, { passive: true });
+  cv.addEventListener("mousedown", late);
+  cv.addEventListener("click", function (e) { unlockSafe(); late(e); });
   window.addEventListener("pointerup", unlockSafe);
   window.addEventListener("touchend", unlockSafe, { passive: true });
   window.addEventListener("keydown", safe(function (e) {
@@ -324,7 +341,7 @@
       var air = py < GROUND;
       vy += GRAV * dt;
       py += vy * dt;
-      if (py >= GROUND) { py = GROUND; vy = 0; if (air) sfxLand(); }
+      if (py >= GROUND) { py = GROUND; vy = 0; if (air) sfxLand(); if (performance.now() - jumpWant < 150) tryJump(); }
       stepT += dt;
       if (!air && stepT > 0.22) { stepT = 0; sfxStep(); }
       while (passed < OBST.length && OBST[passed].x + 24 < px) { passed++; sfxPass(); }
@@ -454,6 +471,14 @@
     ell(W - 30, 34, 18, 18, "rgba(255,255,255,0.8)", "#8a9aa8");
     g.font = "18px system-ui, sans-serif"; g.textAlign = "center";
     g.fillText(muted || !AC ? "🔇" : "🔊", W - 30, 40);
+    // 押した所の丸（0.4 秒で広がって消える）
+    var nowR = performance.now();
+    for (var r = 0; r < ripples.length; r++) {
+      var age = (nowR - ripples[r].at) / 400;
+      if (age < 0 || age >= 1) continue;
+      g.beginPath(); g.arc(ripples[r].x, ripples[r].y, 10 + age * 26, 0, Math.PI * 2);
+      g.strokeStyle = "rgba(255,255,255," + (0.9 * (1 - age)).toFixed(2) + ")"; g.lineWidth = 4; g.stroke();
+    }
   }
 
   var last = performance.now();
