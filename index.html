@@ -6,7 +6,8 @@
      ゲームの中身は srcdoc の iframe なので、このページの決まりを受け継ぐ。
      AI が書くゲームはインラインの script・style なので、'unsafe-inline' を許す（中身は allow-same-origin なしの sandbox で隔てる）。 -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.anthropic.com; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- 拡大しない（#67）: 続けて押すと iPhone がダブルタップで拡大し、戻らない・タブの下に空白が出るため。拡大を止めるのは style.css の touch-action と合わせて -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#5e3a17">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -169,11 +170,10 @@
       </div>
     </form>
 
-    <!-- 遊ぶ版を切り替える（#47 で見出しを外し、🎮 の絵と ▶ だけに） -->
+    <!-- 遊ぶ版を切り替える（#47 で見出しを外し、🎮 の絵だけに）。選んだ時点で切り替わり、作り変えの元にもなる（#66 で「▶ 遊ぶ」を外した） -->
     <div class="row pickRow">
       <span class="rowIcon" aria-hidden="true">🎮</span>
-      <select id="pick" aria-label="遊ぶ作品を切り替える"></select>
-      <button type="button" id="usePick" class="iconBtn" title="この作品で遊ぶ" aria-label="この作品で遊ぶ">▶ 遊ぶ</button>
+      <select id="pick" aria-label="遊ぶ作品・作り変えの元を切り替える" title="選ぶとすぐ、この作品で遊び、この作品を元に作り変える"></select>
     </div>
 
     <!-- 予算の欄（Issue #45。#44 の返事でアイコンと数だけにした）: 残りと上限、棒。くわしくは title に -->

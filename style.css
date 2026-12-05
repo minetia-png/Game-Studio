@@ -1,6 +1,11 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }   /* .row・.cutRow などの display に負けない */
 html, body { height: 100%; margin: 0; }
+/* 拡大とページのずれを止める（#67）: 4 択やゲームを続けて押すと、iPhone がダブルタップで拡大して戻らず、
+   ページ全体がずれてタブの下に空白が出ていた。押す所は touch-action: manipulation でダブルタップの拡大を止め、
+   ページ（html・body）は動かさない。縦に流れるのは各画面（.page）の中だけ */
+html, body { overflow: hidden; overscroll-behavior: none; touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+button, select, input, textarea, label, summary, .page { touch-action: manipulation; }
 body { font-family: system-ui, sans-serif; color: #2b2118; background: #fbf6ee; display: flex; flex-direction: column; }
 button { font: inherit; padding: 8px 12px; border: 1px solid #c9b8a3; border-radius: 8px; background: #fff; color: inherit; cursor: pointer; }
 button[type="submit"] { background: #5e3a17; border-color: #5e3a17; color: #fff; }
@@ -313,4 +318,49 @@ p.field { margin-bottom: 6px; }
 }
 @media (prefers-color-scheme: dark) and (hover: hover) and (pointer: fine) {
   .persona:hover, .modePick:hover .pic, .choice:hover { border-color: #c9a27a; }
+}
+
+/* ───── 見た目の仕上げ（Issue #81。機能と並びは変えない）─────
+   上の決まりは残し、どの画面にも同じように当てる決まり（キーの枠・押した手ごたえ・影）と、暗い画面で読みにくかった色の直しを足す。
+   --main 主役の色（こげ茶。暗い画面では明るい茶）/ --main-ring 入力の欄を選んだときの輪 / --shadow 面の影 */
+:root {
+  --main: #5e3a17; --main-ring: rgba(94, 58, 23, .22);
+  --shadow: 0 1px 2px rgba(94, 58, 23, .08), 0 3px 10px rgba(94, 58, 23, .07);
+  accent-color: #5e3a17;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --main: #c9a27a; --main-ring: rgba(201, 162, 122, .3); --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 3px 10px rgba(0, 0, 0, .3); accent-color: #c9a27a; }
+}
+/* キー（Tab）で選んだ所の枠（作り方の絵と同じ青）と、入力の欄を選んだときの輪 */
+:where(button, a, summary, [tabindex]):focus-visible { outline: 2px solid #1b6fb3; outline-offset: 2px; }
+.tabs button:focus-visible { outline-color: #fff; outline-offset: -3px; }
+:where(input:not([type="radio"]), textarea, select):focus { outline: 2px solid transparent; border-color: var(--main); box-shadow: 0 0 0 3px var(--main-ring); }
+/* 押した手ごたえ（少し縮む）と、ポインターを置いたときの枠（PC）。3 人と 4 択は上の決まりのまま */
+button { transition: transform .06s ease-out, background-color .12s, border-color .12s, box-shadow .12s; -webkit-tap-highlight-color: transparent; }
+:where(button):where(:not(:disabled)):active { transform: scale(.97); }
+@media (hover: hover) and (pointer: fine) {
+  :where(button):where(:not(:disabled)):hover { border-color: var(--main); }
+}
+@media (prefers-reduced-motion: reduce) { button { transition: none; } }
+/* 主な操作（送る・保存・10 問テスト）と面（作品のカード・解説・予算・3 人・作り方の絵）に影 */
+button[type="submit"] { font-weight: 700; box-shadow: 0 2px 6px rgba(94, 58, 23, .3); }
+button.big { box-shadow: 0 2px 8px rgba(201, 127, 22, .35); }
+.history .item, .explain .ex, .budget, .persona, .modePick .pic { box-shadow: var(--shadow); }
+/* タブ: 中身との境に影。選んだタブは中身の側と反対の角を丸めて、中身から出た札に見せる（スマホは下の角、PC・横向きは左の角） */
+.tabs { position: relative; z-index: 3; box-shadow: 0 -2px 10px rgba(0, 0, 0, .12); }
+.tabs button.on { border-radius: 0 0 14px 14px; }
+@media (min-width: 900px), (orientation: landscape) and (max-height: 520px) {
+  .tabs { box-shadow: 2px 0 10px rgba(0, 0, 0, .12); }
+  .tabs button.on { border-radius: 14px 0 0 14px; }
+}
+@media (prefers-color-scheme: dark) {
+  /* 主なボタンは明るい茶に濃い字（前はこげ茶のままで、暗い地に沈んでいた）。4 択の選んだものと同じ組み合わせ */
+  button[type="submit"] { background: #c9a27a; border-color: #c9a27a; color: #1f1914; box-shadow: 0 2px 6px rgba(0, 0, 0, .35); }
+  /* 済んだ問題の点・リンク・だめの字は、暗い地でも見分けられる色に */
+  .dot.done { background: #c9a27a; }
+  a, .moreModel summary { color: #7cc4e8; }
+  .error, button.danger { color: #ff8a80; }
+  button.danger { border-color: #7a3a34; }
+  .stageWarn { background: #3a1f1a; }
+  fieldset { border-color: #4a3c2f; }
 }

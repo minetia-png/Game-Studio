@@ -5,7 +5,7 @@
   "use strict";
 
   // アプリのバージョン（#44 の返事）。sw.js の VERSION と同じ文字にする（テストで確かめる）。中身を変えたら両方を上げる。
-  const APP_VERSION = "crypto_lab_game-v24";
+  const APP_VERSION = "crypto_lab_game-v31";
   /** sw.js の中身から VERSION を読む。読めなければ null。 */
   function parseSwVersion(text) {
     const m = /const VERSION = "([^"]+)"/.exec(String(text || ""));
@@ -71,6 +71,31 @@
     return "## 今のゲームの HTML\n```html\n" + html + "\n```\n\n## 作り変えの指示\n" + instruction;
   }
 
+  // 土台のゲームの始めの画面の「🤖 AI に作ってもらう」（#72）: ここからランダムに 3 つ選んでボタンにし、押すと 3D・音付きの新しいゲームを頼む。
+  // 前の 9 つが Issue の例、後ろの 6 つはこちらで足したもの。
+  const GENRES = [
+    "アクション", "RPG", "シミュレーション", "アドベンチャー", "シューティング", "パズル", "スポーツ・レース", "音楽・リズム", "テーブル・カード",
+    "落ちもの", "タワーディフェンス", "格闘", "ホラー", "脱出", "釣り"
+  ];
+  /** GENRES から重ならずに n 個を選ぶ。rnd は 0 以上 1 未満を返す関数（テストで差し替える）。 */
+  function pickGenres(n, rnd) {
+    const r = rnd || Math.random;
+    const a = GENRES.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(r() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a.slice(0, Math.max(0, Math.min(n, a.length)));
+  }
+  /** ジャンルのボタンで送る指示（新しく作る）。GENRES に無いジャンルは null。 */
+  function genreInstruction(genre) {
+    if (!GENRES.includes(genre)) return null;
+    return "ジャンル「" + genre + "」のゲームを新しく 1 つ作ってください。題名・主人公・遊び方は自由に決めてよい。\n" +
+      "- 3D で描く。外のライブラリ（three.js など）は読めないので、WebGL か canvas に透視投影で自分で描く。奥行きが分かるように、影・遠近・カメラの動きを付ける。\n" +
+      "- 音を付ける。BGM と効果音を Web Audio でその場で作る（音のファイルは使わない）。音は最初のタップのあとに鳴らし始め、画面の隅の 🔊 で消す・戻すができるようにする。\n" +
+      "- 始めの画面に題名と遊び方を短く出し、タップで始める。";
+  }
+
   /** 設定と送る文から、送る先・見出し・中身を作る。opt で model・system・maxTokens を替えられる（10 問テストの AI の見立て。#41）。 */
   function buildRequest(s, user, opt) {
     const o = opt || {};
@@ -92,6 +117,15 @@
   // 出力の上限で切れたときの説明（#49）。送ったファイルの大きさや時間切れではなく、AI が 1 回に書ける量を超えたということ。
   const CUT_MESSAGE = "AI の返事が長すぎて、続きを頼んでも書き終わりませんでした（1 回に書ける量の上限 × " + (MAX_CONTINUE + 1) +
     " 回）。作品は作っていません。指示を小さく分けるか、「新しく作る」でもっと小さなゲームにしてください";
+
+  // ほかのアプリへ切り替えて通信が切れたとき（#74）: スマホは裏に回ったページの通信を切ることがある（iPhone では「Load failed」）。
+  // 画面が隠れた間に切れた通信だけ、戻ってきてから同じ頼みを送り直す（MAX_RESEND 回まで）。隠れていないときの失敗は送り直さない。
+  const MAX_RESEND = 2;
+  function shouldResend(wasHidden, tries) {
+    return !!wasHidden && tries < MAX_RESEND;
+  }
+  const LOST_MESSAGE = "ほかのアプリへ切り替えている間に、AI との通信が切れました（送り直しても " + MAX_RESEND +
+    " 回切れました）。作品は作っていません。この画面を開いたままにして、もう一度送ってください";
 
   /** Messages API の返事から文と、出力の上限で切れたか（cut）を取り出す（#49）。 */
   function readReply(v) {
@@ -302,7 +336,9 @@
   const api = {
     APP_VERSION, parseSwVersion, shortVersion,
     ENDPOINT, MAX_HTML, MAX_TOKENS, MAX_INSTRUCTION, DEFAULT_MODEL, MODELS, CREW, SYSTEM,
+    MAX_RESEND, shouldResend, LOST_MESSAGE,
     MAX_CONTINUE, CONTINUE_PROMPT, CUT_MESSAGE, readReply, continueMessages, joinContinuation,
+    GENRES, pickGenres, genreInstruction,
     modelLabel, validModel, validKey, userMessage, buildRequest, readText, splitReply, makeVersion, nextN, versionLabel, originLabel,
     DEFAULT_LIMIT, DEFAULT_LOCK_MIN, validLimit, validLockMin, normLock, settleLock, lockInfo, countChange, quizCut, clock,
     PRICES, DEFAULT_BUDGET, validBudget, priceOf, costOf, maxCostOf, normSpend, addSpend, budgetInfo, usd
