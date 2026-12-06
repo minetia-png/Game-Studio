@@ -5,7 +5,7 @@
   "use strict";
 
   // アプリのバージョン（#44 の返事）。sw.js の VERSION と同じ文字にする（テストで確かめる）。中身を変えたら両方を上げる。
-  const APP_VERSION = "crypto_lab_game-v39";
+  const APP_VERSION = "crypto_lab_game-v40";
   /** sw.js の中身から VERSION を読む。読めなければ null。 */
   function parseSwVersion(text) {
     const m = /const VERSION = "([^"]+)"/.exec(String(text || ""));
@@ -191,16 +191,21 @@
    * 1 つも当たらない・当てたら HTML の形が壊れたときは、元のまま返す（サンプルはそのまま遊べる）。
    * 返すのは { html, note（何を変えたか）, applied（当てた数）, failed（飛ばした数） }。
    */
-  function applyEdits(html, text) {
+  function applyEdits(html, text, opt) {
     const src = String(html);
     const t = String(text || "").replace(/\r\n/g, "\n");
     const re = /<{5,}[^\n]*\n([\s\S]*?)\n={5,}[ \t]*\n([\s\S]*?)\n?>{5,}[^\n]*/g;
+    const onlyCfg = !!(opt && opt.onlyCfg);   // 設定（var CFG = { … }）の中の書き換えだけを当てる（試運転でエラーが出たとき。#104 の返事）
     let out = src, applied = 0, failed = 0, first = -1, m;
     while ((m = re.exec(t))) {
       if (first < 0) first = m.index;
       let find = m[1], put = m[2];
       let at = find ? out.indexOf(find) : -1;
       if (at < 0 && find.trim()) { find = find.trim(); put = put.trim(); at = out.indexOf(find); }
+      if (at >= 0 && onlyCfg) {
+        const s = out.indexOf("var CFG = {"), e = s < 0 ? -1 : out.indexOf("\n};", s);
+        if (s < 0 || e < 0 || at < s || at + find.length > e + 3) { failed++; continue; }
+      }
       if (at < 0) { failed++; continue; }
       out = out.slice(0, at) + put + out.slice(at + find.length);
       applied++;
@@ -212,6 +217,28 @@
     if (!applied) note = "（AI の書き換えが当てはまらなかったので、サンプルのままです）";
     else if (failed) note += "\n（当てはまらなかった書き換え " + failed + " つは飛ばしました）";
     return { html: out, note, applied, failed };
+  }
+
+  // ---- 試運転（Issue #104 の返事、2026-12-06「品質を落とさずにクオリティを上げる工夫」） ----
+  // できたゲームを、作品にする前に つくる のカードの中の小さな枠で数秒動かし、真ん中を何度か押して、起きたエラーを集める。
+  // エラーが出たら、全部書いてもらったゲームは AI に 1 回だけ直してもらう（その分の費用がかかる）。
+  // サンプルからのゲームは、費用をかけずに「設定の書き換えだけ」→「サンプルのまま」と戻す（どちらも動くのを確かめてある形）。
+  const TRIAL_MS = 3000;
+  const TRIAL_MAX_ERRORS = 5;
+  /** 集めたエラーの文をそろえる（重なりを外し、長さと数を絞る）。 */
+  function trialErrors(list) {
+    const out = [];
+    for (const x of Array.isArray(list) ? list : []) {
+      const s = String(x || "").replace(/\s+/g, " ").trim().slice(0, 300);
+      if (s && !out.includes(s)) out.push(s);
+      if (out.length >= TRIAL_MAX_ERRORS) break;
+    }
+    return out;
+  }
+  /** 試運転でエラーが出たゲームを直してもらう指示。 */
+  function fixInstruction(errors) {
+    return "このゲームをブラウザで試しに動かし、画面の真ん中を何度か押すと、次のエラーが出ました。原因を探して直してください。" +
+      "遊び方・見た目・題名など、エラーに関係しない所は変えないでください。\n" + trialErrors(errors).map((e) => "- " + e).join("\n");
   }
 
   /** 設定と送る文から、送る先・見出し・中身を作る。opt で model・system・maxTokens を替えられる（10 問テストの AI の見立て。#41）。 */
@@ -462,6 +489,7 @@
     MAX_CONTINUE, CONTINUE_PROMPT, CUT_MESSAGE, readReply, continueMessages, joinContinuation,
     GENRES, pickGenres, genreInstruction,
     SAMPLE_MAX_TOKENS, SYSTEM_SAMPLE, sampleInstruction, sampleMessage, applyEdits,
+    TRIAL_MS, TRIAL_MAX_ERRORS, trialErrors, fixInstruction,
     SYSTEM_BASE, FUN_MAX, FUN_HEAD, normFun, gameSystem, sampleSystem,
     SEARCH_MAX_USES, SEARCH_USD, WEB_SEARCH_TOOL, MAX_PAUSE, SEARCH_NOTE, searchOn, searchSystem, searchMaxCost, pauseMessages,
     modelLabel, validModel, validKey, userMessage, buildRequest, readText, splitReply, makeVersion, nextN, versionLabel, originLabel,

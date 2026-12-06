@@ -251,6 +251,9 @@ p.field { margin-bottom: 6px; }
 .mkHammer { display: inline-block; font-size: 40px; transform-origin: 80% 80%; animation: hammer .6s ease-in-out infinite; }
 .mkSpark { position: absolute; font-size: 18px; opacity: 0; animation: twinkle 1.8s ease-in-out infinite; }
 .mkSpark.s1 { left: 22%; top: 8px; } .mkSpark.s2 { right: 22%; top: 2px; animation-delay: .6s; } .mkSpark.s3 { right: 30%; bottom: 6px; animation-delay: 1.2s; }
+.mkTrial { display: flex; flex-direction: column; align-items: center; gap: 4px; margin: 6px 0; font-size: 13px; color: #5e3a17; }   /* 試運転（#104 の返事） */
+.mkTrial[hidden] { display: none; }
+.mkTrial iframe { width: 240px; height: 135px; border: 0; border-radius: 8px; background: #111; pointer-events: none; }
 .mkWhat { margin: 4px 0 0; font-size: 15px; color: #5e3a17; font-weight: bold; }
 .mkTitle { margin: 2px 0 8px; font-size: 20px; font-weight: bold; }
 .mkTitle::after { content: ""; display: inline-block; width: 1.2em; text-align: left; animation: dots 1.2s steps(4) infinite; }

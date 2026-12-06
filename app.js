@@ -375,6 +375,76 @@
     }
   }
 
+  // ---- 試運転（#104 の返事「品質を落とさずにクオリティを上げる工夫」） ----
+  // できたゲームを、つくる のカードの中の小さな枠（#trial。押せない）で TRIAL_MS 動かす。読み込みの 0.5・1.2・1.9 秒後に
+  // 真ん中を押した形（pointer・click・スペース）を送ってゲームを始めさせ、起きたエラー（読めない書き方・動かない関数・
+  // サンプルの画面の下に出るエラーの欄）を集める。合図の script を足すのは試運転の枠に出すときだけで、作品の HTML は変えない。
+  // 押した形は利用者の操作ではないので、ブラウザは音を鳴らし始めない（試運転の間は音が出ない）。
+  const TRIAL_JS = "<script>try{var clR=function(m){try{parent.postMessage({clTrialError:String(m).slice(0,300)},\"*\")}catch(x){}};" +
+    "window.addEventListener(\"error\",function(e){clR((e.message||\"エラー\")+(e.lineno?\"（\"+e.lineno+\" 行）\":\"\"))});" +
+    "window.addEventListener(\"unhandledrejection\",function(e){clR(\"Promise: \"+((e.reason&&e.reason.message)||e.reason))});" +
+    "var clPoke=function(){try{var x=innerWidth/2,y=innerHeight/2,t=document.elementFromPoint(x,y)||document.body,P=window.PointerEvent||MouseEvent;" +
+    "[\"pointerdown\",\"pointerup\"].forEach(function(n){t.dispatchEvent(new P(n,{bubbles:true,cancelable:true,clientX:x,clientY:y,pointerId:1,isPrimary:true}))});" +
+    "t.dispatchEvent(new MouseEvent(\"click\",{bubbles:true,cancelable:true,clientX:x,clientY:y}));" +
+    "[\"keydown\",\"keyup\"].forEach(function(n){document.dispatchEvent(new KeyboardEvent(n,{key:\" \",code:\"Space\",bubbles:true}))})}catch(e){clR(e.message)}};" +
+    "setTimeout(clPoke,500);setTimeout(clPoke,1200);setTimeout(clPoke,1900);" +
+    "setTimeout(function(){var d=document.getElementById(\"err\");if(d&&d.textContent&&d.style.display!==\"none\")clR(d.textContent)},2600);" +
+    "parent.postMessage({clTrialReady:1},\"*\")}catch(e){}<\/script>";
+  function withTrial(html) {
+    const m = /<head[^>]*>/i.exec(html);
+    return m ? html.slice(0, m.index + m[0].length) + TRIAL_JS + html.slice(m.index + m[0].length) : TRIAL_JS + html;
+  }
+  /** 試運転して { ready（合図が届いた）, errors } を返す。合図が届かない（CSP など）ときは確かめられなかったとみなす。 */
+  function trialRun(html) {
+    return new Promise((ok) => {
+      const fr = $("trial");
+      const got = [];
+      let ready = false;
+      const on = (e) => {
+        if (e.source !== fr.contentWindow || !e.data) return;
+        if (e.data.clTrialReady) ready = true;
+        if (typeof e.data.clTrialError === "string") got.push(e.data.clTrialError);
+      };
+      window.addEventListener("message", on);
+      $("mkTrial").hidden = false;
+      fr.srcdoc = withTrial(html);
+      setTimeout(() => {
+        window.removeEventListener("message", on);
+        fr.srcdoc = "";   // 裏で動かし続けない
+        $("mkTrial").hidden = true;
+        ok({ ready, errors: C.trialErrors(got) });
+      }, C.TRIAL_MS);
+    });
+  }
+  /** 試運転して、エラーが出たら直した reply を返す。直せなければ、元の reply にエラーの断りを足して返す（作品は残す）。 */
+  async function checkReply(reply, sample, raw, onStep) {
+    let t = await trialRun(reply.html);
+    if (!t.errors.length) return reply;
+    if (sample) {
+      // サンプルから: 費用をかけずに戻す。まず設定（CFG）の書き換えだけ、それでも出ればサンプルのまま
+      const cfgOnly = C.applyEdits(sample, raw, { onlyCfg: true });
+      if (cfgOnly.applied && cfgOnly.html !== reply.html) {
+        t = await trialRun(cfgOnly.html);
+        if (!t.errors.length) return { ...cfgOnly, note: cfgOnly.note + "\n（🧪 試運転で、足した工夫がエラーになったので外し、設定の書き換えだけにしました）" };
+      }
+      return { html: sample, note: "（🧪 試運転で、書き換えるとエラーになったので、サンプルのままにしました）", applied: 0, failed: 0 };
+    }
+    // 全部書いてもらったもの: エラーを添えて、AI に 1 回だけ直してもらう（予算を超えうるなら直さない）
+    const errNote = "\n（🧪 試運転でエラー: " + t.errors[0] + "）";
+    const fixText = C.userMessage("change", reply.html, C.fixInstruction(t.errors));
+    const system = C.gameSystem(funText);
+    if (C.budgetInfo(spend, settings.budget, C.maxCostOf(settings.model, fixText, system)).wouldOver) return { ...reply, note: reply.note + errNote };
+    $("mkTitle").textContent = "🔧 試運転で見つかったエラーを AI が直しています";
+    try {
+      const fixed = C.splitReply(await askGame(fixText, onStep, false));
+      const t2 = await trialRun(fixed.html);
+      if (t2.errors.length && t2.ready) return { ...reply, note: reply.note + errNote };   // 直しても出るなら、元のほうを残す
+      return { html: fixed.html, note: reply.note + "\n（🧪 試運転でエラーが出たので、AI に 1 回直してもらいました）" };
+    } catch (e) {
+      return { ...reply, note: reply.note + errNote };   // 直す頼みが失敗しても、作れたゲームは捨てない
+    }
+  }
+
   // 面白さの基準（fun.md。#104 の返事）: 同じ住所の fun.md を読んでおく（Service Worker が取り置くので、通信なしでも読める）。
   // 読めなければ null のまま（前書きは core.js に書いた作り方を使う）
   let funText = null;
@@ -539,12 +609,16 @@
       const model = settings.model;
       // サンプルから（#90）: 返ってきた書き換えの組をサンプルに当てはめる。返事が途中で切れても、そこまでの組を使う。
       // 1 つも当たらなければ、サンプルのまま作品にする（遊べる物は必ず残る）
-      const reply = sample
-        ? C.applyEdits(sample, C.readReply(await callAiMaybeSearch(userText, { system: C.sampleSystem(funText), maxTokens: C.SAMPLE_MAX_TOKENS }, search)).text)
-        : C.splitReply(await askGame(userText, (i) => {
-          step = i;
-          $("status").title = "AI の返事が長く、1 回に書ける量で切れたので、続きを頼んでいます（" + i + "/" + C.MAX_CONTINUE + "）";
-        }, search));
+      const onStep = (i) => {
+        step = i;
+        $("status").title = "AI の返事が長く、1 回に書ける量で切れたので、続きを頼んでいます（" + i + "/" + C.MAX_CONTINUE + "）";
+      };
+      const raw = sample ? C.readReply(await callAiMaybeSearch(userText, { system: C.sampleSystem(funText), maxTokens: C.SAMPLE_MAX_TOKENS }, search)).text : "";
+      let reply = sample
+        ? C.applyEdits(sample, raw)
+        : C.splitReply(await askGame(userText, onStep, search));
+      // 試運転（#104 の返事）: 作品にする前に動かしてエラーを集め、出たら直す（サンプルは書き換えを戻す、全部書いたものは AI に 1 回直してもらう）
+      reply = await checkReply(reply, sample, raw, onStep);
       const v = C.makeVersion(C.nextN(versions), {
         at: new Date().toISOString(), model, mode, from: from.n, instruction, note: reply.note, html: reply.html
       });

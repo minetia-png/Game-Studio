@@ -57,6 +57,11 @@
       </ol>
       <div class="mkBar" title="かかった時間からの目安（本当の進み具合ではありません）"><span id="mkBarIn"></span></div>
       <p class="mkTime"><b id="mkSec">0</b> 秒 <span id="mkExtra"></span> <span class="mkHint" id="mkHint">目安 1〜3 分</span></p>
+      <!-- 試運転（#104 の返事）: できたゲームを作品にする前に、この小さな枠で数秒動かしてエラーを集める。押せない（pointer-events: none） -->
+      <div id="mkTrial" class="mkTrial" hidden>
+        <iframe id="trial" title="試運転" sandbox="allow-scripts" tabindex="-1" aria-hidden="true"></iframe>
+        <span>🧪 試しに動かして確かめています</span>
+      </div>
       <p class="note mkNote" id="mkNote">このまま待ってね。ほかのタブを見ていても作り続けます（アプリを閉じると止まります）</p>
       <p class="error" id="mkErr" role="alert"></p>
       <button type="button" id="mkClose" hidden>OK</button>
