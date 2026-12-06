@@ -262,10 +262,14 @@
         <button type="submit" title="保存する" aria-label="保存する">💾 保存</button>
         <button type="button" id="forgetKey" class="danger" title="API キーを消す" aria-label="API キーを消す">🗑 キーを消す</button>
       </div>
+      <!-- 作る前に人気のゲームを調べる（#104 の返事）。既定は切。押すとすぐ保存する -->
+      <label class="row searchRow" title="AI に作ってもらう前に、そのジャンルの人気のゲームのランキングや名作の評判をウェブで 1〜3 回調べ、面白さの仕組みを取り入れてもらう。検索は Anthropic のサーバーが行う（この端末の送り先は変わらない）。検索 1 回 約 $0.01 と、読んだ結果の分がかかり、待ちも長くなる">
+        <input type="checkbox" id="webSearch"> 🔎 作る前に人気のゲームを調べる（💰 少し高く・⏳ 少し長く）
+      </label>
       <p class="note" id="settingsMsg" aria-live="polite"></p>
       <p class="error" id="settingsError" role="alert"></p>
     </form>
-    <p class="note">🔒 キーはこの端末にだけ置き、Anthropic へ送るときだけ使います。送るのは指示の文と、作り変えるときは元のゲームの HTML。10 問テストの 1・5・15・25…回目のあとは、点の数字だけ（問題文・答えの文は送らない）をハイクへ送ってむずかしさを見立ててもらいます。💰 の予算はこの端末で数えた概算です。</p>
+    <p class="note">🔒 キーはこの端末にだけ置き、Anthropic へ送るときだけ使います。送るのは指示の文と、作り変えるときは元のゲームの HTML。10 問テストの 1・5・15・25…回目のあとは、点の数字だけ（問題文・答えの文は送らない）をハイクへ送ってむずかしさを見立ててもらいます。🔎 を入れると、AI が Anthropic のサーバーからウェブを調べます（調べる語は AI がジャンルから決めます）。💰 の予算はこの端末で数えた概算です。</p>
 
     <!-- バージョンと「最新か確かめる」（#44 の返事）: 配ったサイトの sw.js の VERSION と比べ、新しければ取り直して開き直す -->
     <div class="row verRow" data-screen="studio.version">

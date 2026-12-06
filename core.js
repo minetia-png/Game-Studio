@@ -5,7 +5,7 @@
   "use strict";
 
   // アプリのバージョン（#44 の返事）。sw.js の VERSION と同じ文字にする（テストで確かめる）。中身を変えたら両方を上げる。
-  const APP_VERSION = "crypto_lab_game-v37";
+  const APP_VERSION = "crypto_lab_game-v38";
   /** sw.js の中身から VERSION を読む。読めなければ null。 */
   function parseSwVersion(text) {
     const m = /const VERSION = "([^"]+)"/.exec(String(text || ""));
@@ -135,6 +135,34 @@
     return "ジャンル「" + genre + "」のサンプルのゲームを、少しだけ書き換えて別のゲームにしてください。\n" +
       "題名と世界（絵文字・色・文・BGM）を新しくし、手ごたえ（速さ・数）を少し変える。3D の見た目と Web Audio の音は残す。";
   }
+  // ---- 作る前に人気のゲームを調べる（Issue #104 の返事、2026-12-06） ----
+  // Anthropic の API のウェブ検索（web_search）を使う。検索は Anthropic のサーバーが行うので、この端末の送り先は今と同じ（api.anthropic.com だけ）。
+  // 検索 1 回ごとに費用（SEARCH_USD）と、読んだ結果の入力トークンの分がかかる。せってい で入れたときだけ使う（既定は切）。
+  const SEARCH_MAX_USES = 3;
+  const SEARCH_USD = 0.01;
+  const SEARCH_IN_TOKENS = 20000;   // 検索 1 回で読む結果の入力トークンの見込み（予算の見積もりに使う。測った値ではない）
+  const WEB_SEARCH_TOOL = { type: "web_search_20250305", name: "web_search", max_uses: SEARCH_MAX_USES };
+  const MAX_PAUSE = 2;              // 検索が長く、サーバーが途中で止めた（pause_turn）ときに続きを頼む回数
+  const SEARCH_NOTE = [
+    "",
+    "ウェブ検索（web_search）が使えます。作る前に、そのジャンルの人気のゲームのランキングや、長く遊ばれている名作の評判を 1〜3 回だけ調べてください。",
+    "- 調べた中から、面白さの理由（遊びの芯・手ごたえ・むずかしさの上げ方・遊ぶたびに変わる所など）を 1〜2 つ選び、このゲームの仕組みに取り入れる。",
+    "- まねるのは遊び方の仕組みだけ。実在のゲームの名前・キャラクター・絵・音楽・ステージはまねしない（題名も主人公も新しく作る）。",
+    "- 調べた文を長く書き写さない。何を取り入れたかを、変えたことの説明の 1 行に短く書く。"
+  ].join("\n");
+  function searchOn(s) { return !!(s && s.webSearch === true); }
+  /** 調べるときの前書き（元の前書きに SEARCH_NOTE を足す）。 */
+  function searchSystem(system, search) { return search ? system + "\n" + SEARCH_NOTE : system; }
+  /** 調べるときに足しうる、いちばん多いドル（検索の費用＋読んだ結果の入力）。 */
+  function searchMaxCost(model) {
+    const p = priceOf(model, SEARCH_MAX_USES * SEARCH_IN_TOKENS);
+    return SEARCH_MAX_USES * (SEARCH_USD + SEARCH_IN_TOKENS * p[0] / 1e6);
+  }
+  /** 止まった（pause_turn）返事の続きを頼むときの messages。返事の中身（検索の結果を含む）をそのまま assistant に置く。 */
+  function pauseMessages(user, content) {
+    return [{ role: "user", content: user }, { role: "assistant", content }];
+  }
+
   /** サンプルを少し書き換えてもらうときに送る文。 */
   function sampleMessage(genre, html) {
     return "## サンプルのゲームの HTML\n```html\n" + html + "\n```\n\n## 頼み\n" + sampleInstruction(genre);
@@ -181,7 +209,10 @@
         "anthropic-version": "2023-06-01",
         "anthropic-dangerous-direct-browser-access": "true"
       },
-      body: { model, max_tokens: o.maxTokens || MAX_TOKENS, system: o.system || SYSTEM, messages: o.messages || [{ role: "user", content: user }] }
+      body: Object.assign(
+        { model, max_tokens: o.maxTokens || MAX_TOKENS, system: o.system || SYSTEM, messages: o.messages || [{ role: "user", content: user }] },
+        Array.isArray(o.tools) && o.tools.length ? { tools: o.tools } : {}   // 調べるとき（#104 の返事）だけ道具を付ける
+      )
     };
   }
 
@@ -202,7 +233,7 @@
   function readReply(v) {
     v = v || {};
     const text = (Array.isArray(v.content) ? v.content : []).map((b) => (b && b.type === "text" && typeof b.text === "string" ? b.text : "")).join("");
-    return { text, cut: v.stop_reason === "max_tokens" };
+    return { text, cut: v.stop_reason === "max_tokens", paused: v.stop_reason === "pause_turn" };
   }
 
   /** Messages API の返事から文を取り出す。途中で切れたときは投げる（続きを頼まない呼び方。10 問テストの見立てなど）。 */
@@ -368,7 +399,8 @@
     const n = (x) => (typeof x === "number" && isFinite(x) && x > 0 ? x : 0);
     const inT = n(u.input_tokens), cw = n(u.cache_creation_input_tokens), cr = n(u.cache_read_input_tokens), outT = n(u.output_tokens);
     const p = priceOf(model, inT + cw + cr);
-    return ((inT + cw * 1.25 + cr * 0.1) * p[0] + outT * p[1]) / 1e6;
+    const st = u.server_tool_use && typeof u.server_tool_use === "object" ? u.server_tool_use : {};
+    return ((inT + cw * 1.25 + cr * 0.1) * p[0] + outT * p[1]) / 1e6 + n(st.web_search_requests) * SEARCH_USD;   // 検索 1 回ごとの費用も足す（#104 の返事）
   }
 
   /** 送る前に見積もる、1 回でかかりうるいちばん多いドル。文字数をトークン数とみなし（日本語や HTML では多めになる）、出力は上限いっぱい。 */
@@ -411,6 +443,7 @@
     MAX_CONTINUE, CONTINUE_PROMPT, CUT_MESSAGE, readReply, continueMessages, joinContinuation,
     GENRES, pickGenres, genreInstruction,
     SAMPLE_MAX_TOKENS, SYSTEM_SAMPLE, sampleInstruction, sampleMessage, applyEdits,
+    SEARCH_MAX_USES, SEARCH_USD, WEB_SEARCH_TOOL, MAX_PAUSE, SEARCH_NOTE, searchOn, searchSystem, searchMaxCost, pauseMessages,
     modelLabel, validModel, validKey, userMessage, buildRequest, readText, splitReply, makeVersion, nextN, versionLabel, originLabel,
     DEFAULT_LIMIT, DEFAULT_LOCK_MIN, validLimit, validLockMin, normLock, settleLock, lockInfo, countChange, quizCut, clock,
     PRICES, DEFAULT_BUDGET, validBudget, priceOf, costOf, maxCostOf, normSpend, addSpend, budgetInfo, usd

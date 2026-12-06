@@ -70,7 +70,7 @@
   }
 
   // ---- 状態 ----
-  const DEFAULT_SETTINGS = { apiKey: "", model: C.DEFAULT_MODEL, limit: C.DEFAULT_LIMIT, lockMin: C.DEFAULT_LOCK_MIN, budget: C.DEFAULT_BUDGET };
+  const DEFAULT_SETTINGS = { apiKey: "", model: C.DEFAULT_MODEL, limit: C.DEFAULT_LIMIT, lockMin: C.DEFAULT_LOCK_MIN, budget: C.DEFAULT_BUDGET, webSearch: false };
   let settings = { ...DEFAULT_SETTINGS };
   let versions = [];
   let currentN = 0;
@@ -89,7 +89,8 @@
       // 回数・ロックの長さ・予算の上限は、設定から外して決まった値にした（#45 の返事。前に保存した値は使わない）
       limit: C.DEFAULT_LIMIT,
       lockMin: C.DEFAULT_LOCK_MIN,
-      budget: C.DEFAULT_BUDGET
+      budget: C.DEFAULT_BUDGET,
+      webSearch: C.searchOn(s)   // 作る前に人気のゲームを調べる（#104 の返事。既定は切）
     };
     spend = C.normSpend(await kvGet("spend"));
     versions = await allVersions();
@@ -334,7 +335,7 @@
 
   // ゲームの作り変え（#49）: 返事が出力の上限で切れたら、続きを頼んでつなぐ（MAX_CONTINUE 回まで）。
   // 続きの 1 回ごとに、予算を超えないかを見てから送る。
-  async function askGame(user, onStep) {
+  async function askGame(user, onStep, search) {
     let text = "";
     for (let i = 0; ; i++) {
       const opt = i === 0 ? undefined : { messages: C.continueMessages(user, text) };
@@ -347,13 +348,30 @@
         }
         if (onStep) onStep(i);
       }
-      const r = C.readReply(await callAi(user, opt));
+      // 1 回目だけ、せってい で入れていれば調べてから作る（#104 の返事）。続きは調べない
+      const r = C.readReply(i === 0 ? await callAiMaybeSearch(user, undefined, search) : await callAi(user, opt));
       text = i === 0 ? r.text : C.joinContinuation(text, r.text);
       if (!r.cut) break;
       if (i >= C.MAX_CONTINUE) throw new Error(C.CUT_MESSAGE);
     }
     if (!text.trim()) throw new Error("AI の返事に文がありませんでした");
     return text;
+  }
+
+  // 作る前に人気のゲームを調べる（#104 の返事）: search のときだけ、ウェブ検索の道具と調べ方の前書きを付けて送る。
+  // 検索が長いと、サーバーが途中で止める（pause_turn）。止まった中身をそのまま付けて、MAX_PAUSE 回まで続きを頼み、中身をつなぐ。
+  async function callAiMaybeSearch(user, opt, search) {
+    if (!search) return callAi(user, opt);
+    const o = { ...(opt || {}), tools: [C.WEB_SEARCH_TOOL], system: C.searchSystem((opt && opt.system) || C.SYSTEM, true) };
+    let content = [];
+    for (let i = 0; ; i++) {
+      const v = await callAi(user, i === 0 ? o : { ...o, messages: C.pauseMessages(user, content) });
+      content = content.concat(Array.isArray(v.content) ? v.content : []);
+      if (v.stop_reason !== "pause_turn" || i >= C.MAX_PAUSE) return { ...v, content };
+      // 続きは、調べた結果を付けて送り直すぶん高くなる。予算を超えうるなら、そこまでの返事で止める
+      const more = C.maxCostOf(settings.model, user + JSON.stringify(content), o.system, o.maxTokens);
+      if (C.budgetInfo(spend, settings.budget, more).wouldOver) return { ...v, content };
+    }
   }
 
   async function callAi(user, opt) {
@@ -413,15 +431,16 @@
   // 棒は返事の進み具合を知る道が無い（返事は最後にまとめて来る）ので、かかった時間からの目安（95% で止まる）。
   const making = {
     tau: 70,   // 目安の棒の進む速さ（秒）。サンプルを少し書き換えるだけのときは短い（#90）
-    begin(what, fast) {
-      this.tau = fast ? 10 : 70;
-      $("mkHint").textContent = fast ? "目安 10〜30 秒" : "目安 1〜3 分";
+    begin(what, fast, search) {
+      // 調べてから作るとき（#104 の返事）は、検索のぶん長くかかる（目安は測った値ではない見込み）
+      this.tau = search ? (fast ? 40 : 100) : fast ? 10 : 70;
+      $("mkHint").textContent = search ? (fast ? "🔎 調べてから作る 目安 30 秒〜1 分半" : "🔎 調べてから作る 目安 1〜4 分") : fast ? "目安 10〜30 秒" : "目安 1〜3 分";
       const box = $("making");
       box.classList.remove("done", "fail");
       box.hidden = false;
       $("askForm").hidden = true;
       $("mkWhat").textContent = what;
-      $("mkTitle").textContent = fast ? "AI がサンプルを仕上げています" : "AI がゲームを作っています";
+      $("mkTitle").textContent = search ? "AI が人気のゲームを調べて作っています" : fast ? "AI がサンプルを仕上げています" : "AI がゲームを作っています";
       $("mkErr").textContent = "";
       $("mkClose").hidden = true;
       $("mkNote").hidden = false;
@@ -477,7 +496,9 @@
     if (C.lockInfo(lockState, settings.limit, Date.now()).locked) { fillLock(); return; }
     // 予算（Issue #45）: 使い切ったら送らない。この 1 回でかかりうるいちばん多い額が残りを超えるときも送らない
     const userText = sample ? C.sampleMessage(genre, sample) : C.userMessage(mode, current().html, instruction);
-    const maxCost = sample ? C.maxCostOf(settings.model, userText, C.SYSTEM_SAMPLE, C.SAMPLE_MAX_TOKENS) : C.maxCostOf(settings.model, userText);
+    const search = C.searchOn(settings);   // 作る前に人気のゲームを調べる（#104 の返事）。調べる分の費用も見積もりに足す
+    const maxCost = (sample ? C.maxCostOf(settings.model, userText, C.SYSTEM_SAMPLE, C.SAMPLE_MAX_TOKENS) : C.maxCostOf(settings.model, userText)) +
+      (search ? C.searchMaxCost(settings.model) : 0);
     const bud = C.budgetInfo(spend, settings.budget, maxCost);
     if (bud.over || bud.wouldOver) {
       fillBudget();
@@ -501,7 +522,7 @@
     }, 1000);
     // 何を作っているかをカードの上に（#72 の返事）。ジャンルのボタンからなら、そのジャンル
     making.begin(genre ? "🎮 「" + genre + "」の 3D ゲーム"
-      : mode === "new" ? "✨ 新しいゲーム" : "✏️ 作品 " + current().n + " を作り変え", !!sample);
+      : mode === "new" ? "✨ 新しいゲーム" : "✏️ 作品 " + current().n + " を作り変え", !!sample, search);
     $("status").title = "AI が作っています。数分かかることがあります。この画面のまま待ってください（ほかのアプリへ切り替えて通信が切れたら、戻ったときに送り直します 🔁）";
     $("status").textContent = "🚀…";
     try {
@@ -510,11 +531,11 @@
       // サンプルから（#90）: 返ってきた書き換えの組をサンプルに当てはめる。返事が途中で切れても、そこまでの組を使う。
       // 1 つも当たらなければ、サンプルのまま作品にする（遊べる物は必ず残る）
       const reply = sample
-        ? C.applyEdits(sample, C.readReply(await callAi(userText, { system: C.SYSTEM_SAMPLE, maxTokens: C.SAMPLE_MAX_TOKENS })).text)
+        ? C.applyEdits(sample, C.readReply(await callAiMaybeSearch(userText, { system: C.SYSTEM_SAMPLE, maxTokens: C.SAMPLE_MAX_TOKENS }, search)).text)
         : C.splitReply(await askGame(userText, (i) => {
           step = i;
           $("status").title = "AI の返事が長く、1 回に書ける量で切れたので、続きを頼んでいます（" + i + "/" + C.MAX_CONTINUE + "）";
-        }));
+        }, search));
       const v = C.makeVersion(C.nextN(versions), {
         at: new Date().toISOString(), model, mode, from: from.n, instruction, note: reply.note, html: reply.html
       });
@@ -618,6 +639,7 @@
     $("apiKey").value = "";
     $("keyHint").textContent = settings.apiKey ? "✅ 保存済み 🔑 …" + settings.apiKey.slice(-4) : "";
     $("forgetKey").hidden = !settings.apiKey;
+    $("webSearch").checked = C.searchOn(settings);
     $("settingsMsg").textContent = memOnly ? "このブラウザでは、開いている間だけ覚えます。" : "";
     $("settingsError").textContent = "";
   }
@@ -633,6 +655,16 @@
       await kvPut("settings", settings);
       fillSettings();
       $("settingsMsg").textContent = "✅ 保存しました";
+    } catch (err) {
+      $("settingsError").textContent = "保存できませんでした: " + err;
+    }
+  });
+  // 作る前に人気のゲームを調べる（#104 の返事）: 押したらすぐ端末に保存する
+  $("webSearch").addEventListener("change", async () => {
+    settings = { ...settings, webSearch: $("webSearch").checked };
+    try {
+      await kvPut("settings", settings);
+      $("settingsMsg").textContent = settings.webSearch ? "✅ 🔎 作る前に調べます" : "✅ 🔎 調べずに作ります";
     } catch (err) {
       $("settingsError").textContent = "保存できませんでした: " + err;
     }

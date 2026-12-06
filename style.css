@@ -21,6 +21,8 @@ h2 { font-size: 18px; margin: 20px 0 8px; }
 fieldset { border: 1px solid #d8cab8; border-radius: 8px; margin: 8px 0; padding: 6px 12px; }
 fieldset label { display: block; padding: 4px 0; }
 fieldset input { width: auto; margin-right: 6px; }
+.searchRow { align-items: center; gap: 8px; margin: 10px 0 4px; min-height: 44px; cursor: pointer; }   /* 🔎 作る前に調べる（#104 の返事） */
+.searchRow input { width: 24px; height: 24px; flex: none; margin: 0; }
 .field { display: block; margin-top: 12px; font-weight: 600; }
 .field input, .field textarea, .field select { margin-top: 4px; font-weight: 400; }
 
