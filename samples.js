@@ -1,7 +1,8 @@
 // ゲーム工房のサンプルのゲーム（Issue #90）。土台のゲームの「🤖 AI に作ってもらう」のジャンルごとに、はじめから入れておく 1 枚の HTML。
 // AI には、このサンプルの「書き換える所だけ」を返してもらう（core.js の SYSTEM_SAMPLE・applyEdits）。HTML を全部書かせないので早い。
-// 作り: 共通の部品（奥行きのある道・絵文字の立て札・Web Audio の音・タップ）＋ 5 つの型（よける・うつ・タイミング・たたかい・おぼえる）＋ ジャンルごとの設定（CFG）。
-// 操作はどの型も同じ: 画面の左・まん中・右をタップ（PC は ← → ・スペース・1 2 3、M で音を消す）。
+// 作り: 共通の部品（奥行きのある道・絵文字の立て札・Web Audio の音・タップ・手ごたえ〔揺れ・ヒットストップ・粒・浮かぶ文字。#104〕）
+// ＋ 6 つの型（走る・よける・うつ・タイミング・たたかい・おぼえる）＋ ジャンルごとの設定（CFG）。
+// 操作は画面の左・まん中・右をタップ（PC は ← → ・スペース・1 2 3、M で音を消す）。走る（run）だけは、左右が 1 列ずつ動く・まん中が跳ぶ（game.press）。
 // この中身では ` と ${ と、= や < や > を 5 つ以上つなげた行を使わない（String.raw の囲みと、書き換えの組の区切りに当たるため）。
 // ブラウザでは window.CL_GAME_SAMPLES に、Node（テスト）では module.exports に出す。
 (function (root) {
@@ -78,22 +79,63 @@ function bar(x, y, w, h, frac, color) {
   g.fillStyle = "rgba(0,0,0,0.5)"; g.fillRect(x - 2, y - 2, w + 4, h + 4);
   g.fillStyle = color; g.fillRect(x, y, w * Math.max(0, Math.min(1, frac)), h);
 }
-function drawWorld(scroll) {   // 空・地面・奥へのびる道・流れる横線・道ばたの立て札
-  var sky = g.createLinearGradient(0, 0, 0, H * HOR);
+function quad(a, b, c, d) { g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.lineTo(c.x, c.y); g.lineTo(d.x, d.y); g.closePath(); g.fill(); }
+function drawWorld(scroll) {   // 空・遠くの山・地面・奥へのびる道（ふちの縞）・流れる横線・道ばたの立て札・地平線のもや
+  var hy = H * HOR, i;
+  var sky = g.createLinearGradient(0, 0, 0, hy);
   sky.addColorStop(0, CFG.sky[0]); sky.addColorStop(1, CFG.sky[1]);
-  g.fillStyle = sky; g.fillRect(0, 0, W, H * HOR + 1);
-  g.fillStyle = CFG.ground; g.fillRect(0, H * HOR, W, H);
-  var a = proj(-1.5, 0, -0.4), b = proj(1.5, 0, -0.4), c = proj(1.5, 0, 60), d = proj(-1.5, 0, 60);
-  g.fillStyle = CFG.road; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.lineTo(c.x, c.y); g.lineTo(d.x, d.y); g.closePath(); g.fill();
+  g.fillStyle = sky; g.fillRect(0, 0, W, hy + 1);
+  g.fillStyle = CFG.ground; g.globalAlpha = 0.55; g.beginPath(); g.moveTo(0, hy);   // 遠くの山（道より遅く流れて奥行きが出る）
+  for (i = 0; i <= 12; i++) { var x = i * W / 12, s = i + scroll * 0.02; g.lineTo(x, hy - H * (0.03 + 0.025 * (Math.sin(s * 1.7) + Math.sin(s * 0.6 + 1)))); }
+  g.lineTo(W, hy); g.closePath(); g.fill(); g.globalAlpha = 1;
+  g.fillStyle = CFG.ground; g.fillRect(0, hy, W, H);
   var whole = Math.floor(scroll), part = scroll - whole;
+  for (i = 16; i >= 0; i--) {   // 奥から手前へ 1 区切りずつ。ふちは 2 色の縞にして、走っている速さを見せる
+    var z0 = Math.max(-0.4, (i - part) * 0.8), z1 = (i + 1 - part) * 0.8;
+    g.fillStyle = CFG.road; quad(proj(-1.5, 0, z0), proj(1.5, 0, z0), proj(1.5, 0, z1), proj(-1.5, 0, z1));
+    g.fillStyle = (i + whole) % 2 ? CFG.line : "rgba(0,0,0,0.35)";
+    quad(proj(-1.62, 0, z0), proj(-1.5, 0, z0), proj(-1.5, 0, z1), proj(-1.62, 0, z1));
+    quad(proj(1.5, 0, z0), proj(1.62, 0, z0), proj(1.62, 0, z1), proj(1.5, 0, z1));
+  }
+  g.fillStyle = CFG.road; quad(proj(-1.5, 0, 12.7), proj(1.5, 0, 12.7), proj(1.5, 0, 60), proj(-1.5, 0, 60));   // 区切りより奥
   g.strokeStyle = CFG.line;
-  for (var i = 16; i >= 1; i--) {
+  for (i = 16; i >= 1; i--) {
     var z = (i - part) * 0.8, l = proj(-1.5, 0, z), r = proj(1.5, 0, z);
-    g.globalAlpha = Math.min(1, 0.7 * l.k + 0.1); g.lineWidth = Math.max(1, 4 * l.k);
+    g.globalAlpha = Math.min(1, 0.5 * l.k + 0.05); g.lineWidth = Math.max(1, 3 * l.k);
     g.beginPath(); g.moveTo(l.x, l.y); g.lineTo(r.x, r.y); g.stroke();
     g.globalAlpha = 1;
     if ((i + whole) % 3 === 0) { sprite(CFG.side, -2.1, 0, z, 90); sprite(CFG.side, 2.1, 0, z, 90); }
   }
+  var fog = g.createLinearGradient(0, hy - H * 0.02, 0, hy + H * 0.1);   // 地平線のもや（遠くがかすむ）
+  fog.addColorStop(0, CFG.sky[1]); fog.addColorStop(1, "rgba(0,0,0,0)");
+  g.globalAlpha = 0.6; g.fillStyle = fog; g.fillRect(0, hy - H * 0.02, W, H * 0.12); g.globalAlpha = 1;
+}
+
+// 手ごたえ（どの型も使う）: 当たったら画面が揺れて一瞬止まり、赤く光って粒が飛ぶ。取ったら粒と「+1」が浮かぶ
+var fx = [], pops = [], shakeT = 0, shakeA = 0, stopT = 0, flashT = 0, flashC = "#fff";
+function burst(x, y, z, color, n) {   // 3D の場所から、画面の上で粒を飛ばす
+  var p = proj(x, y, z), u = unit() * p.k * 1.4;
+  for (var i = 0; i < n; i++) {
+    var a = Math.random() * 6.3, v = (0.5 + Math.random()) * u * 9;
+    fx.push({ x: p.x, y: p.y - u, vx: Math.cos(a) * v, vy: Math.sin(a) * v - u * 6, t: 0.5 + Math.random() * 0.3, c: color, s: u * (0.25 + Math.random() * 0.3) });
+  }
+}
+function pop(label, x, y, z, color) { var p = proj(x, y, z); pops.push({ s: label, x: p.x, y: p.y - unit() * 2.5 * p.k, t: 0.8, c: color || "#ffe27a" }); }
+function quake(a, t) { shakeA = Math.max(shakeA, a); shakeT = Math.max(shakeT, t); }
+function flashOn(c, t) { flashC = c; flashT = t; }
+function gotIt(x, y, z, label) { burst(x, y, z, CFG.spark || "#ffe27a", 10); pop(label || "+1", x, y, z); sfx("good"); }
+function ouch(x, y, z) { burst(x, y, z, "#ff6b5e", 14); quake(unit() * 0.9, 0.35); flashOn("rgba(255,40,40,0.35)", 0.25); stopT = 0.08; sfx("bad"); }
+function stepFx(dt) {
+  shakeT -= dt; flashT -= dt;
+  for (var i = fx.length - 1; i >= 0; i--) { var f = fx[i]; f.t -= dt; f.x += f.vx * dt; f.y += f.vy * dt; f.vy += unit() * 30 * dt; if (f.t <= 0) fx.splice(i, 1); }
+  for (i = pops.length - 1; i >= 0; i--) { pops[i].t -= dt; pops[i].y -= unit() * 2.5 * dt; if (pops[i].t <= 0) pops.splice(i, 1); }
+}
+function drawFx() {
+  for (var i = 0; i < fx.length; i++) { g.globalAlpha = Math.min(1, fx[i].t * 3); g.fillStyle = fx[i].c; g.fillRect(fx[i].x - fx[i].s / 2, fx[i].y - fx[i].s / 2, fx[i].s, fx[i].s); }
+  g.globalAlpha = 1;
+  for (i = 0; i < pops.length; i++) { g.globalAlpha = Math.min(1, pops[i].t * 2.5); text(pops[i].s, pops[i].x, pops[i].y, unit() * 1.1, pops[i].c); }
+  g.globalAlpha = 1;
+  if (flashT > 0) { g.fillStyle = flashC; g.fillRect(-50, -50, W + 100, H + 100); }
 }
 
 // 音: Web Audio でその場で作る（音のファイルは使わない）。指を離したときに鳴らし始める。右上の 🔊 か M で消す
@@ -124,6 +166,8 @@ function sfx(name) {
   else if (name === "bad") tone(200, 0.3, "sawtooth", 0.3, 60);
   else if (name === "tap") tone(440, 0.05, "triangle", 0.2);
   else if (name === "shot") tone(900, 0.1, "square", 0.1, 200);
+  else if (name === "jump") tone(280, 0.16, "square", 0.14, 760);
+  else if (name === "land") tone(120, 0.06, "triangle", 0.18);
   else if (name === "win") [523, 659, 784, 1047].forEach(function (f, i) { tone(f, 0.18, "square", 0.22, 0, i * 0.14); });
   else if (name === "lose") [392, 330, 262].forEach(function (f, i) { tone(f, 0.25, "triangle", 0.25, 0, i * 0.2); });
 }
@@ -141,7 +185,7 @@ function bgm() {   // CFG.bgm の音（Hz。0 は休み）を CFG.bpm の速さ�
 }
 
 // 進み方: title（始めの画面）→ play → end。タップは「左・まん中・右」の 3 つの列で受ける
-function begin() { state = "play"; score = 0; timeLeft = CFG.seconds; T = 0; dist = 0; lane = 1; beat = 0; game.start(); sfx("tap"); }
+function begin() { state = "play"; score = 0; timeLeft = CFG.seconds; T = 0; dist = 0; lane = 1; beat = 0; fx = []; pops = []; stopT = 0; game.start(); sfx("tap"); }
 function finish(win, msg) {
   if (state !== "play") return;
   state = "end"; won = win; endMsg = msg || ""; endAt = Date.now(); sfx(win ? "win" : "lose");
@@ -149,6 +193,7 @@ function finish(win, msg) {
 function press(i) {
   if (state === "title") { begin(); return; }
   if (state === "end") { if (Date.now() - endAt > 700) begin(); return; }
+  if (game.press) { game.press(i); return; }
   lane = Math.max(0, Math.min(2, i)); game.tap(lane);
 }
 function onDown(px, py) {
@@ -169,9 +214,9 @@ window.addEventListener("keydown", function (e) {
   var k = e.key;
   safe(function () {
     if (k === "m" || k === "M") toggleMute();
-    else if (k === "ArrowLeft") press(lane - 1);
-    else if (k === "ArrowRight") press(lane + 1);
-    else if (k === " " || k === "Enter") press(lane);
+    else if (k === "ArrowLeft") press(game.press ? 0 : lane - 1);   // game.press がある型は、左・まん中・右の場所で受ける
+    else if (k === "ArrowRight") press(game.press ? 2 : lane + 1);
+    else if (k === " " || k === "Enter" || k === "ArrowUp") press(game.press ? 1 : lane);
     else if (k === "1" || k === "2" || k === "3") press(Number(k) - 1);
     else return;
     unlock(); e.preventDefault();
@@ -204,12 +249,19 @@ function frame(ts) {
     fit();
     if (!W || !H) return;
     var dt = Math.max(0, Math.min(0.05, (ts - last) / 1000 || 0)); last = ts;
-    g.setTransform(DPR, 0, 0, DPR, 0, 0);
     if (state === "play") {
-      T += dt; timeLeft -= dt; game.update(dt); bgm();
+      if (stopT > 0) stopT -= dt;   // 当たった瞬間は、ほんの少し止める（ヒットストップ）
+      else { T += dt; timeLeft -= dt; game.update(dt); }
+      bgm();
       if (state === "play" && timeLeft <= 0) game.timeUp();
     }
+    stepFx(dt);
+    var sx = 0, sy = 0;
+    if (shakeT > 0) { sx = (Math.random() * 2 - 1) * shakeA * Math.min(1, shakeT * 4); sy = (Math.random() * 2 - 1) * shakeA * Math.min(1, shakeT * 4); } else shakeA = 0;
+    g.setTransform(DPR, 0, 0, DPR, sx * DPR, sy * DPR);
     game.draw();
+    drawFx();
+    g.setTransform(DPR, 0, 0, DPR, 0, 0);
     hud();
   });
 }
@@ -227,6 +279,94 @@ requestAnimationFrame(frame);
 
   // 5 つの型。どれも game = { start, tap(列), update(dt), timeUp, draw } を作る。
   const KINDS = {
+    run: String.raw`// 走る・跳ぶ（Issue #104）: 左・右をタップで列を動き、まん中で跳ぶ。低い CFG.low は跳んでこえ、高い CFG.bad は列を変えてよける。
+// CFG.good を続けて取るとコンボで点が増える（空中の列は跳んで取る）。当たると ❤ が減り、少しの間は無敵。時間まで走りきれば勝ち
+var objs = [], lives = 0, spawnT = 0, heroX = 0, jy = 0, vy = 0, jumpBuf = 0, hurtT = 0, combo = 0, best = 0, row = 0;
+function addRow() {   // 1 列ぶんの並び。どの並びにも、かならず通れる道を残す
+  row++;
+  var i, free = rnd(3);
+  if (row % 7 === 0) { for (i = 0; i < 3; i++) objs.push({ lane: i, z: FAR, kind: "low", y: 0, ch: pick(CFG.low) }); return; }   // 3 列とも低い → 跳ぶしかない
+  if (Math.random() < CFG.coinRate) {
+    var l = rnd(3), air = Math.random() < 0.35;
+    for (i = 0; i < 4; i++) objs.push({ lane: l, z: FAR + i * 0.9, kind: "coin", y: air ? 0.6 : 0.1, ch: pick(CFG.good) });
+    return;
+  }
+  for (i = 0; i < 3; i++) if (i !== free && Math.random() < 0.6) {
+    var low = Math.random() < CFG.lowRate;
+    objs.push({ lane: i, z: FAR, kind: low ? "low" : "bad", y: 0, ch: pick(low ? CFG.low : CFG.bad) });
+  }
+}
+function jump() { jumpBuf = 0; vy = CFG.jump; sfx("jump"); }
+var game = {
+  start: function () { objs = []; lives = CFG.lives; spawnT = 0.6; heroX = 0; jy = 0; vy = 0; jumpBuf = 0; hurtT = 0; combo = 0; best = 0; row = 0; },
+  tap: function () {},
+  press: function (i) {
+    if (i === 0) lane = Math.max(0, lane - 1);
+    else if (i === 2) lane = Math.min(2, lane + 1);
+    else jumpBuf = 0.15;   // 着く少し前に押しても、着いたらすぐ跳ぶ（先行入力）
+    if (i !== 1) sfx("tap");
+  },
+  update: function (dt) {
+    var up = 1 + T / CFG.seconds * CFG.speedUp, sp = CFG.speed * up, i;   // だんだん速くなる
+    dist += sp * dt;
+    heroX += (LX[lane] - heroX) * Math.min(1, dt * 16);
+    jumpBuf -= dt; hurtT -= dt; spawnT -= dt;
+    if (jumpBuf > 0 && jy <= 0) jump();
+    if (jy > 0 || vy > 0) {
+      vy -= CFG.gravity * dt; jy += vy * dt;
+      if (jy <= 0) { jy = 0; vy = 0; burst(heroX, 0, HZ, "rgba(255,255,255,0.7)", 5); sfx("land"); }
+    }
+    if (spawnT <= 0) { spawnT = CFG.spawnEvery / up; addRow(); }
+    for (i = objs.length - 1; i >= 0; i--) {
+      var o = objs[i];
+      o.z -= sp * dt;
+      if (o.lane === lane && Math.abs(o.z - HZ) < 0.35) {
+        if (o.kind === "coin") {
+          if (Math.abs(jy - o.y) > 0.45) continue;
+          objs.splice(i, 1); combo++; best = Math.max(best, combo);
+          var add = 1 + Math.floor(combo / 5); score += add;
+          burst(LX[o.lane], o.y, o.z, CFG.spark, 8); pop("+" + add, LX[o.lane], o.y + 0.3, o.z);
+          tone(520 * Math.pow(2, Math.min(combo, 12) / 12), 0.09, "square", 0.16);   // コンボが続くほど高い音
+        } else if (o.kind === "low" && (o.ok || jy > 0.22)) {
+          if (!o.ok) { o.ok = true; score++; pop("ジャンプ！", heroX, 0.9, HZ, "#9be7ff"); }
+        } else {
+          objs.splice(i, 1);
+          if (hurtT > 0) continue;   // 当たったあとの少しの間は無敵
+          lives--; combo = 0; hurtT = 1.2; ouch(heroX, 0.3, HZ);
+          if (lives <= 0) { finish(false, "コンボ最高 " + best); return; }
+        }
+      } else if (o.z < -0.4) {
+        if (o.kind === "coin") combo = 0;   // 取りのがすとコンボが切れる
+        objs.splice(i, 1);
+      }
+    }
+  },
+  timeUp: function () { finish(true, "コンボ最高 " + best); },
+  draw: function () {
+    drawWorld(dist / 0.8);
+    var u = unit(), sp = 1 + T / CFG.seconds * CFG.speedUp, i;
+    if (state === "play") {   // 速さの線（速くなるほど濃い）
+      g.strokeStyle = "#fff"; g.lineWidth = 2; g.globalAlpha = Math.min(0.35, (sp - 1) * 0.5);
+      for (i = 0; i < 10; i++) {
+        var a = i * 0.63 + 0.3, f = (T * 2.2 + i * 0.37) % 1, cx = W / 2, cy = H * HOR, r0 = Math.max(W, H) * (0.2 + f * 0.8);
+        g.beginPath(); g.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0 * 0.6); g.lineTo(cx + Math.cos(a) * (r0 + u * 4), cy + Math.sin(a) * (r0 + u * 4) * 0.6); g.stroke();
+      }
+      g.globalAlpha = 1;
+    }
+    var items = objs.map(function (o) {
+      return { ch: o.ch, x: LX[o.lane], y: o.kind === "coin" ? o.y + Math.sin(T * 6 + o.z) * 0.05 : 0, z: o.z, size: o.kind === "coin" ? 60 : o.kind === "low" ? 70 : 105 };
+    });
+    var bob = jy > 0 ? 0 : Math.abs(Math.sin(T * 12)) * 0.06;
+    if (!(hurtT > 0 && Math.floor(hurtT * 14) % 2)) items.push({ ch: CFG.hero, x: heroX, y: jy + bob, z: HZ, size: jy > 0 ? 118 : 110 });
+    drawAll(items);
+    if (state === "play") {
+      text(hearts(lives), 12, 24 + u * 1.6, u, "#ff8a8a", "left");
+      bar(W * 0.3, 24 + u * 1.1, W * 0.4, u * 0.35, 1 - timeLeft / CFG.seconds, CFG.line);   // ゴールまでの道のり
+      if (combo >= 3) text(combo + " コンボ", W - 12, 24 + u * 2, u * (1 + Math.min(combo, 20) * 0.02), "#ffe27a", "right");
+    }
+  }
+};`,
+
     dodge: String.raw`// よける・集める: タップした列へ動く。CFG.bad に当たると ❤ が減り、CFG.good を取ると点。時間まで残れば勝ち
 var objs = [], lives = 0, spawnT = 0, heroX = 0, hurtT = 0;
 var game = {
@@ -247,8 +387,8 @@ var game = {
       o.z -= sp * dt;
       if (o.lane === lane && Math.abs(o.z - HZ) < 0.4) {
         objs.splice(i, 1);
-        if (o.good) { score++; sfx("good"); }
-        else { lives--; hurtT = 0.6; sfx("bad"); if (lives <= 0) { finish(false); return; } }
+        if (o.good) { score++; gotIt(LX[o.lane], 0.3, o.z); }
+        else { lives--; hurtT = 0.6; ouch(heroX, 0.3, HZ); if (lives <= 0) { finish(false); return; } }
       } else if (o.z < -0.4) objs.splice(i, 1);
     }
   },
@@ -281,14 +421,14 @@ var game = {
         if (foes[j].lane === s.lane && foes[j].z <= s.z + 0.3 && (hit < 0 || foes[j].z < foes[hit].z)) hit = j;
       }
       if (hit >= 0) {
-        booms.push({ lane: s.lane, z: foes[hit].z, t: 0.3 });
-        foes.splice(hit, 1); shots.splice(i, 1); score++; sfx("good");
+        booms.push({ lane: s.lane, z: foes[hit].z, t: 0.3 }); gotIt(LX[s.lane], 0.3, foes[hit].z);
+        foes.splice(hit, 1); shots.splice(i, 1); score++;
       } else if (s.z > FAR) shots.splice(i, 1);
     }
     for (i = foes.length - 1; i >= 0; i--) {
       foes[i].z -= CFG.speed * up * dt;
       if (foes[i].z < HZ) {
-        foes.splice(i, 1); lives--; sfx("bad");
+        foes.splice(i, 1); lives--; ouch(heroX, 0.3, HZ);
         if (lives <= 0) { finish(false); return; }
       }
     }
@@ -315,7 +455,7 @@ var game = {
     for (var j = 0; j < notes.length; j++) {
       if (notes[j].lane === i && Math.abs(notes[j].z - HZ) < CFG.window && (best < 0 || notes[j].z < notes[best].z)) best = j;
     }
-    if (best >= 0) { notes.splice(best, 1); score++; flash[i] = 0.25; sfx("good"); }
+    if (best >= 0) { notes.splice(best, 1); score++; flash[i] = 0.25; gotIt(LX[i], 0.2, HZ); }
     else sfx("tap");
   },
   update: function (dt) {
@@ -355,6 +495,7 @@ var game = {
     else if (Math.random() < m.hit) {
       var d = m.min + rnd(m.max - m.min + 1);
       foeHp -= d; shake = 0.3; log = m.name + "！ " + d + " ダメージ"; sfx("shot");
+      burst(0, 0.6, 1.6, "#fff", 12); pop("-" + d, 0, 1.2, 1.6, "#ffffff"); quake(unit() * 0.4, 0.15); stopT = 0.05;
     } else { log = m.name + "… はずれ！"; sfx("tap"); }
     wait = 0.6; foeTurn = true;
     if (foeHp <= 0) { score++; log = "たおした！ つぎの あいて"; sfx("good"); newFoe(); foeTurn = false; }
@@ -366,7 +507,7 @@ var game = {
     if (wait <= 0 && foeTurn) {   // あいての番
       foeTurn = false; wait = 0.3;
       var d = CFG.foeMin + rnd(CFG.foeMax - CFG.foeMin + 1) + Math.floor((level - 1) / 2);
-      myHp -= d; hurt = 0.3; log = "あいての こうげき！ " + d + " ダメージ"; sfx("bad");
+      myHp -= d; hurt = 0.3; log = "あいての こうげき！ " + d + " ダメージ"; quake(unit() * 0.8, 0.3); sfx("bad");
       if (myHp <= 0) finish(false);
     }
   },
@@ -404,9 +545,9 @@ var game = {
     lit = i; litT = 0.2;
     if (i === seq[inI]) {
       tone(PAD_HZ[i], 0.2, "triangle", 0.25); inI++;
-      if (inI >= seq.length) { score++; sfx("good"); grow(); }
+      if (inI >= seq.length) { score++; gotIt(PAD_X[i], 0.3, 1.2, "そろった！"); grow(); }
     } else {
-      lives--; sfx("bad");
+      lives--; ouch(PAD_X[i], 0.3, 1.2);
       if (lives <= 0) { finish(false); return; }
       showI = 0; showT = 0.9; inI = -1;   // もう一度お手本から
     }
@@ -439,6 +580,7 @@ var game = {
 
   // 型ごとの、手ごたえの初めの値。ジャンルの設定で上書きする。
   const DEFAULTS = {
+    run: { speed: 6.5, speedUp: 0.7, spawnEvery: 0.75, lives: 3, coinRate: 0.35, lowRate: 0.45, jump: 4.2, gravity: 12, spark: "#ffe27a" },
     dodge: { goodRate: 0.35, speed: 6, speedUp: 0.6, spawnEvery: 0.7, lives: 3, fall: 0 },
     shoot: { speed: 2.6, speedUp: 0.6, spawnEvery: 0.9, fireEvery: 0.35, shotSpeed: 16, lives: 3, scroll: 2 },
     timing: { speed: 6, every: 1, window: 1.1, need: 25, scroll: 3 },
@@ -451,6 +593,7 @@ var game = {
     { icon: c[0], name: c[1], heal: 8 }
   ];
   const HOW = {
+    run: "左・右をタップで 列を動く　まん中で ジャンプ",
     dodge: "左・まん中・右をタップして 列を動く",
     shoot: "左・まん中・右をタップして 列を動く（弾は自動）",
     timing: "輪に重なったら その列をタップ",
@@ -460,9 +603,9 @@ var game = {
 
   // ジャンルごとの設定（core.js の GENRES と同じ 15 個。テストで確かめる）。
   const THEMES = {
-    "アクション": { kind: "dodge", title: "ニンジャ ダッシュ", how: ["💣 をよけて ⭐ を集めよう"], scoreLabel: "⭐", winText: "にげきった！", loseText: "やられた…", seconds: 30,
+    "アクション": { kind: "run", title: "ニンジャ ダッシュ", how: ["低い 🪵 は跳んで 🔥 は列を変えてよけよう", "⭐ を続けて取ると コンボ"], scoreLabel: "⭐", winText: "にげきった！", loseText: "やられた…", seconds: 30,
       sky: ["#1b2a6b", "#f29f6b"], ground: "#3d5a3a", road: "#57534e", line: "#e7e5e4", side: "🎋", bpm: 150, bgm: [330, 0, 392, 440, 0, 392, 330, 294, 330, 0, 494, 440, 392, 0, 330, 0],
-      hero: "🥷", bad: ["💣", "🪨", "🔥"], good: ["⭐", "🍙"] },
+      hero: "🥷", bad: ["🔥", "🗿", "💣"], low: ["🪵", "🪨"], good: ["⭐", "🍙"] },
     "スポーツ・レース": { kind: "dodge", title: "ハイウェイ レース", how: ["車をよけて ⛽ を集めよう"], scoreLabel: "⛽", winText: "ゴール！", loseText: "クラッシュ…", seconds: 30,
       sky: ["#4aa8ff", "#cfeaff"], ground: "#4f9a5b", road: "#3f3f46", line: "#fde047", side: "🌳", bpm: 160, bgm: [262, 262, 392, 0, 349, 0, 330, 294, 262, 262, 440, 0, 392, 0, 349, 330],
       hero: "🏎️", bad: ["🚙", "🚌", "🚧"], good: ["⛽", "🏁"], speed: 7, spawnEvery: 0.6 },
