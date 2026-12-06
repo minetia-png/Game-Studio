@@ -5,7 +5,7 @@
   "use strict";
 
   // アプリのバージョン（#44 の返事）。sw.js の VERSION と同じ文字にする（テストで確かめる）。中身を変えたら両方を上げる。
-  const APP_VERSION = "crypto_lab_game-v38";
+  const APP_VERSION = "crypto_lab_game-v39";
   /** sw.js の中身から VERSION を読む。読めなければ null。 */
   function parseSwVersion(text) {
     const m = /const VERSION = "([^"]+)"/.exec(String(text || ""));
@@ -43,7 +43,7 @@
     return c ? c.name + "（" + id + "）" : String(id || "モデル不明");
   }
 
-  const SYSTEM = [
+  const SYSTEM_LINES = [
     "あなたは、スマホのブラウザで遊ぶ 1 枚の HTML のゲームを、利用者の指示に合わせて作る・作り変える係です。",
     "完全な HTML を 1 つだけ、```html で始まり ``` で終わるコードの囲みで返してください。",
     "決まり:",
@@ -65,7 +65,24 @@
     "- むずかしさ: 始めの数秒はやさしく、だんだん速く・多くする。ゴールまでの道のりか残り時間を見せる。",
     "- 見やすさ: 主役と危ない物ははっきり違う色・形にし、背景より目立たせる。点・残り・❤ は画面の上の端にまとめる。",
     "- 返す前に、使っている変数と関数がどれも決まっているか、名前がぶつかっていないか（同じ名前の var と function など）を読み直す。"
-  ].join("\n");
+  ];
+  const SYSTEM = SYSTEM_LINES.join("\n");
+  // 決まりだけ（面白さの作り方の前まで）。fun.md が読めたときは、作り方をそちらに替える（#104 の返事）
+  const SYSTEM_BASE = SYSTEM_LINES.slice(0, SYSTEM_LINES.findIndex((l) => l.startsWith("遊んで気持ちよく"))).join("\n");
+
+  // ---- 面白さの基準（game_studio/fun.md。Issue #104 の返事、2026-12-06） ----
+  // repo に置いた Markdown を、AI に頼むたびに前書きへ足す。直せば次の版から AI の作り方が変わる（コードを直さなくてよい）。
+  // 読めないとき（古い取り置き・通信なしで初めて開いた など）は、SYSTEM に書いた作り方をそのまま使う。
+  const FUN_MAX = 6000;
+  const FUN_HEAD = "## 面白さの基準（このアプリの repo の fun.md。作るとき・作り変えるときに従う）\n";
+  /** fun.md の中身を、前書きに足せる形にする（HTML のコメントを外し、長さを確かめる）。使えなければ null。 */
+  function normFun(text) {
+    if (typeof text !== "string" || /^\s*<(!doctype|html)/i.test(text)) return null;   // 通信なしで index.html が代わりに返ったとき
+    const t = text.replace(/<!--[\s\S]*?-->/g, "").replace(/\n{3,}/g, "\n\n").trim();
+    return t.length >= 50 && t.length <= FUN_MAX ? t : null;
+  }
+  /** 全部書いてもらうときの前書き。fun.md が使えれば、作り方をそれに替える。 */
+  function gameSystem(fun) { const f = normFun(fun); return f ? SYSTEM_BASE + "\n\n" + FUN_HEAD + f : SYSTEM; }
 
   function validModel(m) {
     return typeof m === "string" && m.length > 0 && m.length <= 100 && /^[A-Za-z0-9._-]+$/.test(m);
@@ -129,6 +146,8 @@
     "- 画面の文は日本語。",
     "- 組の前に、何を変えたかを 2 行までで書く。ほかの説明は書かない。"
   ].join("\n");
+  /** サンプルを書き換えてもらうときの前書き。fun.md が使えれば後ろに足す（小さな工夫を選ぶときの基準）。 */
+  function sampleSystem(fun) { const f = normFun(fun); return f ? SYSTEM_SAMPLE + "\n\n" + FUN_HEAD + f : SYSTEM_SAMPLE; }
   /** ジャンルのボタンで作った作品に残す指示の文（さくひん に出る）。GENRES に無いジャンルは null。 */
   function sampleInstruction(genre) {
     if (!GENRES.includes(genre)) return null;
@@ -443,6 +462,7 @@
     MAX_CONTINUE, CONTINUE_PROMPT, CUT_MESSAGE, readReply, continueMessages, joinContinuation,
     GENRES, pickGenres, genreInstruction,
     SAMPLE_MAX_TOKENS, SYSTEM_SAMPLE, sampleInstruction, sampleMessage, applyEdits,
+    SYSTEM_BASE, FUN_MAX, FUN_HEAD, normFun, gameSystem, sampleSystem,
     SEARCH_MAX_USES, SEARCH_USD, WEB_SEARCH_TOOL, MAX_PAUSE, SEARCH_NOTE, searchOn, searchSystem, searchMaxCost, pauseMessages,
     modelLabel, validModel, validKey, userMessage, buildRequest, readText, splitReply, makeVersion, nextN, versionLabel, originLabel,
     DEFAULT_LIMIT, DEFAULT_LOCK_MIN, validLimit, validLockMin, normLock, settleLock, lockInfo, countChange, quizCut, clock,

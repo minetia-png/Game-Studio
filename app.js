@@ -337,11 +337,12 @@
   // 続きの 1 回ごとに、予算を超えないかを見てから送る。
   async function askGame(user, onStep, search) {
     let text = "";
+    const system = C.gameSystem(funText);   // fun.md（面白さの基準）が読めていれば、作り方をそれに替える（#104 の返事）
     for (let i = 0; ; i++) {
-      const opt = i === 0 ? undefined : { messages: C.continueMessages(user, text) };
+      const opt = i === 0 ? { system } : { system, messages: C.continueMessages(user, text) };
       if (i > 0) {
         const inChars = user + text + C.CONTINUE_PROMPT;
-        const maxCost = C.maxCostOf(settings.model, inChars);
+        const maxCost = C.maxCostOf(settings.model, inChars, system);
         if (C.budgetInfo(spend, settings.budget, maxCost).wouldOver) {
           fillBudget();
           throw new Error("AI の返事が長すぎて途中で切れました。続きを頼むと 💰 予算を超えうるので止めました。作品は作っていません。指示を小さく分けてください");
@@ -349,7 +350,7 @@
         if (onStep) onStep(i);
       }
       // 1 回目だけ、せってい で入れていれば調べてから作る（#104 の返事）。続きは調べない
-      const r = C.readReply(i === 0 ? await callAiMaybeSearch(user, undefined, search) : await callAi(user, opt));
+      const r = C.readReply(i === 0 ? await callAiMaybeSearch(user, opt, search) : await callAi(user, opt));
       text = i === 0 ? r.text : C.joinContinuation(text, r.text);
       if (!r.cut) break;
       if (i >= C.MAX_CONTINUE) throw new Error(C.CUT_MESSAGE);
@@ -373,6 +374,14 @@
       if (C.budgetInfo(spend, settings.budget, more).wouldOver) return { ...v, content };
     }
   }
+
+  // 面白さの基準（fun.md。#104 の返事）: 同じ住所の fun.md を読んでおく（Service Worker が取り置くので、通信なしでも読める）。
+  // 読めなければ null のまま（前書きは core.js に書いた作り方を使う）
+  let funText = null;
+  fetch("fun.md", { credentials: "omit" })
+    .then((res) => (res.ok ? res.text() : null))
+    .then((t) => { funText = C.normFun(t); })
+    .catch(() => { /* 読めなければ core.js の作り方 */ });
 
   async function callAi(user, opt) {
     const r = C.buildRequest(settings, user, opt);
@@ -497,7 +506,7 @@
     // 予算（Issue #45）: 使い切ったら送らない。この 1 回でかかりうるいちばん多い額が残りを超えるときも送らない
     const userText = sample ? C.sampleMessage(genre, sample) : C.userMessage(mode, current().html, instruction);
     const search = C.searchOn(settings);   // 作る前に人気のゲームを調べる（#104 の返事）。調べる分の費用も見積もりに足す
-    const maxCost = (sample ? C.maxCostOf(settings.model, userText, C.SYSTEM_SAMPLE, C.SAMPLE_MAX_TOKENS) : C.maxCostOf(settings.model, userText)) +
+    const maxCost = (sample ? C.maxCostOf(settings.model, userText, C.sampleSystem(funText), C.SAMPLE_MAX_TOKENS) : C.maxCostOf(settings.model, userText, C.gameSystem(funText))) +
       (search ? C.searchMaxCost(settings.model) : 0);
     const bud = C.budgetInfo(spend, settings.budget, maxCost);
     if (bud.over || bud.wouldOver) {
@@ -531,7 +540,7 @@
       // サンプルから（#90）: 返ってきた書き換えの組をサンプルに当てはめる。返事が途中で切れても、そこまでの組を使う。
       // 1 つも当たらなければ、サンプルのまま作品にする（遊べる物は必ず残る）
       const reply = sample
-        ? C.applyEdits(sample, C.readReply(await callAiMaybeSearch(userText, { system: C.SYSTEM_SAMPLE, maxTokens: C.SAMPLE_MAX_TOKENS }, search)).text)
+        ? C.applyEdits(sample, C.readReply(await callAiMaybeSearch(userText, { system: C.sampleSystem(funText), maxTokens: C.SAMPLE_MAX_TOKENS }, search)).text)
         : C.splitReply(await askGame(userText, (i) => {
           step = i;
           $("status").title = "AI の返事が長く、1 回に書ける量で切れたので、続きを頼んでいます（" + i + "/" + C.MAX_CONTINUE + "）";
