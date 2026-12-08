@@ -973,6 +973,786 @@ var game = {
       text("そろえた " + score + " / " + CFG.need, W - 12, 24 + u * 1.6, u * 0.8, "#fff", "right");
     }
   }
+};`,
+
+    // ---- ここから下の 9 つは Issue #121 の返事（2026-12-08）で足した。ジャンルごとに違う遊び方にする（前は 6 つの型を ジャンルで使い回していて、同じに見えた）。
+    // それぞれのジャンルで人気のゲームに共通する仕組みを 1 つ選んで芯にした（実在のゲームの名前・キャラクター・絵・ステージは まねしない）。
+    build: String.raw`// 建てて守る（Issue #121。タワーディフェンスの定番「置く・強くする・波を守る」）: 敵（CFG.foes）が 3 本の道を 城へ歩いてくる。
+// 道をタップすると その道に 塔（CFG.tower）を建てる（💰 がいる）。もう一度タップで 強くなる（Lv3 まで。うつ速さと力が上がる）。塔は 自分の道の いちばん近い敵を 自動でうつ。
+// 💰 は 時間と、たおした敵で増える（続けて たおすと コンボで多め）。波ごとに 少し休みがあり、次に来る道を ⚠ で先に見せる。のこり 3 割で ボス（CFG.boss。道を動く）。
+// 城の ❤ が 0 になる前に、時間まで守れば勝ち
+var foes = [], bolts = [], towers = [0, 0, 0], cool = [0, 0, 0], gold = 0, lives = 0, wave = 0, left = 0, spawnT = 0, restT = 0, next = [true, true, true], combo = 0, best = 0, comboT = 0, bossOn = false, msg = "", msgT = 0;
+function say(s) { msg = s; msgT = 1.5; }
+function costOf(i) { return CFG.cost * (towers[i] + 1); }
+function planWave() {   // 次の波。来る道を先に決めて ⚠ で見せる
+  wave++; left = 2 + wave * 2; restT = CFG.restSec; spawnT = 0;
+  next = [false, false, false]; next[rnd(3)] = true;
+  if (wave > 1) next[rnd(3)] = true;
+  if (wave > 3) next[rnd(3)] = true;
+  say("波 " + wave + "　⚠ の道に そなえよう");
+}
+function addFoe(l, boss) {
+  var tough = !boss && wave > 2 && Math.random() < 0.25, hp = boss ? CFG.bossHp : (CFG.foeHp + Math.floor(wave / 2) * CFG.hpUp) * (tough ? 2 : 1);
+  foes.push({ lane: l, x: LX[l], z: FAR, hp: hp, max: hp, hitT: 0, boss: !!boss, tough: tough, moveT: 2.5, ch: boss ? CFG.boss : tough ? CFG.tough : pick(CFG.foes) });
+}
+function kill(j) {
+  var f = foes[j], add = f.boss ? 20 : f.tough ? 3 : 1;
+  foes.splice(j, 1);
+  combo = comboT > 0 ? combo + 1 : 1; comboT = 1.5; best = Math.max(best, combo);
+  var coin = add + Math.floor(combo / 4);
+  gold += coin; score += add;
+  burst(f.x, 0.3, f.z, CFG.spark, f.boss ? 30 : 10); pop("+" + coin + "💰", f.x, 0.6, f.z); chime(combo);
+  if (f.boss) { quake(unit() * 1.2, 0.5); stopT = 0.15; pop("ボスを たおした！", 0, 1.4, f.z, "#ffe27a"); }
+}
+var game = {
+  start: function () { foes = []; bolts = []; towers = [0, 0, 0]; cool = [0, 0, 0]; gold = CFG.startGold; lives = CFG.lives; wave = 0; combo = 0; best = 0; comboT = 0; bossOn = false; msgT = 0; planWave(); },
+  press: function (i) {
+    if (towers[i] >= 3) { say("この塔は もう いちばん強い"); sfx("tap"); return; }
+    var c = costOf(i);
+    if (gold < c) { say("💰 が たりない（" + c + " いる）"); tone(160, 0.1, "square", 0.12); return; }
+    gold -= c; towers[i]++; cool[i] = 0.2;
+    gotIt(LX[i], 0.4, 1.1, towers[i] === 1 ? "建てた！" : "Lv" + towers[i] + "！"); quake(unit() * 0.2, 0.1);
+  },
+  update: function (dt) {
+    var i, j;
+    dist += CFG.scroll * dt; gold += CFG.income * dt; msgT -= dt; comboT -= dt;
+    if (comboT <= 0) combo = 0;
+    if (CFG.boss && !bossOn && timeLeft < CFG.seconds * 0.3) { bossOn = true; addFoe(rnd(3), true); say("⚠ ボスが来る！"); tone(110, 0.6, "sawtooth", 0.2, 80); }
+    if (restT > 0) restT -= dt;
+    else if (left > 0) {
+      spawnT -= dt;
+      if (spawnT <= 0) { spawnT = CFG.spawnEvery; var ls = []; for (j = 0; j < 3; j++) if (next[j]) ls.push(j); addFoe(pick(ls), false); left--; }
+    } else if (!foes.some(function (f) { return !f.boss; })) planWave();
+    for (i = 0; i < 3; i++) {   // 塔は 自分の道の いちばん近い敵をうつ
+      if (!towers[i]) continue;
+      cool[i] -= dt;
+      if (cool[i] > 0) continue;
+      var t = -1;
+      for (j = 0; j < foes.length; j++) if (foes[j].lane === i && foes[j].z < FAR - 1 && (t < 0 || foes[j].z < foes[t].z)) t = j;
+      if (t < 0) continue;
+      cool[i] = CFG.fireEvery / (1 + 0.6 * (towers[i] - 1));
+      bolts.push({ lane: i, z: 1.2, dmg: towers[i] }); tone(600 + towers[i] * 120, 0.05, "square", 0.08);
+    }
+    for (i = bolts.length - 1; i >= 0; i--) {
+      var b = bolts[i], hit = -1;
+      b.z += CFG.shotSpeed * dt;
+      for (j = 0; j < foes.length; j++) if (foes[j].lane === b.lane && foes[j].z <= b.z && (hit < 0 || foes[j].z < foes[hit].z)) hit = j;
+      if (hit >= 0) { var f = foes[hit]; bolts.splice(i, 1); f.hp -= b.dmg; f.hitT = 0.12; if (f.hp <= 0) kill(hit); }
+      else if (b.z > FAR) bolts.splice(i, 1);
+    }
+    for (i = foes.length - 1; i >= 0; i--) {
+      var e = foes[i];
+      e.hitT -= dt; e.z -= CFG.speed * (1 + wave * 0.06) * (e.boss ? 0.5 : 1) * dt;
+      if (e.boss) { e.moveT -= dt; if (e.moveT <= 0) { e.moveT = 2.5; e.lane = (e.lane + 1 + rnd(2)) % 3; } }   // ボスは道を動く
+      e.x += (LX[e.lane] - e.x) * Math.min(1, dt * 5);
+      if (e.z < HZ) {
+        foes.splice(i, 1); lives -= e.boss ? 3 : 1; combo = 0; ouch(e.x, 0.3, HZ);
+        if (lives <= 0) { finish(false, "（波 " + wave + " まで）"); return; }
+      }
+    }
+  },
+  timeUp: function () { finish(true, "（波 " + wave + "・のこり ❤ " + lives + "）"); },
+  draw: function () {
+    drawWorld(dist / 0.8);
+    var u = unit(), items = [], i;
+    if (restT > 0) for (i = 0; i < 3; i++) if (next[i]) items.push({ ch: "⚠️", x: LX[i], y: 0.3 + Math.abs(Math.sin(T * 6)) * 0.15, z: 7, size: 120 });
+    for (i = 0; i < 3; i++) {
+      if (towers[i]) items.push({ ch: CFG.tower, x: LX[i], y: 0, z: 1.1, size: 80 + towers[i] * 25 });
+      else ring(LX[i], 1.1, gold >= costOf(i) ? "rgba(94,209,122,0.5)" : "rgba(255,255,255,0.2)", 0.4);   // 建てられる所は 緑に光る
+    }
+    foes.forEach(function (f) { items.push({ ch: f.ch, x: f.x, y: f.hitT > 0 ? 0.08 : 0, z: f.z, size: f.boss ? 220 : f.tough ? 115 : 85 }); });
+    bolts.forEach(function (b) { items.push({ ch: CFG.shot, x: LX[b.lane], y: 0.35, z: b.z, size: 40 }); });
+    drawAll(items);
+    foes.forEach(function (f) {   // けずれた敵は のこりの力を棒で
+      if (f.hp >= f.max) return;
+      var p = proj(f.x, 0, f.z), s = (f.boss ? 220 : 90) * p.k * u / 20;
+      if (s > 8) bar(p.x - s / 2, p.y - s * 1.15, s, Math.max(3, s * 0.07), f.hp / f.max, "#ff6b5e");
+    });
+    for (i = 0; i < 3; i++) {   // 塔の Lv と、次に いる 💰
+      var q = proj(LX[i], 0, 1.1), lab = towers[i] >= 3 ? "MAX" : (towers[i] ? "Lv" + towers[i] + "→" : "＋") + costOf(i) + "💰";
+      text(lab, q.x, q.y + u * 0.9, u * 0.7, towers[i] >= 3 || gold >= costOf(i) ? "#ffffff" : "#bbbbbb");
+    }
+    if (state === "play") {
+      text(hearts(lives), 12, 24 + u * 1.6, u, "#ff8a8a", "left");
+      text("💰 " + Math.floor(gold), W - 12, 24 + u * 3.4, u, "#ffe27a", "right");
+      text("波 " + wave, W / 2, 24 + u * 1.6, u * 0.8, "#fff");
+      if (msgT > 0) text(msg, W / 2, H * 0.24, fitSize(msg, u), "#ffe27a");
+      showCombo(combo);
+    }
+  }
+};`,
+
+    explore: String.raw`// 分かれ道の探検（Issue #121。アドベンチャーの定番「探す・選ぶ・集めて先へ進む」）: 道が 3 つに分かれ、入口に 手がかり（👣 足あと・🦴 ほね・✨ きらきら・❓）が見える。
+// 進む道をタップ。行った先で 宝（CFG.good）・かぎ（CFG.key）・食べ物（CFG.food。❤ がもどる）・わな（CFG.bad。❤ が減る）・何もない の どれかに会う。
+// 手がかりは 当たりやすいが 外れることもある（行ったあとに ほかの道の中身も見せる）。ときどき 地図（CFG.map）があり、次の分かれ道の中身が 全部見える。
+// 宝を続けて見つけると コンボ。奥へ進むほど わなが増える。かぎを CFG.need こ集めると 遺跡（CFG.gate）の とびらが開いて 勝ち
+var paths = [], forks = 0, keys = 0, lives = 0, phase = "choose", walkT = 0, pickI = 1, reveal = false, combo = 0, best = 0, sinceKey = 0, msg = "", msgT = 0, heroX = 0, heroZ = 0, gateT = 0;
+var HINT = { trap: ["🦴", "🦴", "🦴", "❓"], gem: ["✨", "✨", "👣", "❓"], key: ["👣", "👣", "✨", "❓"], food: ["👣", "👣", "❓"], none: ["👣", "❓"] };
+function say(s) { msg = s; msgT = 1.6; }
+function makeFork() {
+  forks++; paths = [];
+  var i, trap = Math.min(0.5, 0.18 + forks * CFG.trapUp);
+  for (i = 0; i < 3; i++) {
+    var r = Math.random();
+    paths.push({ kind: r < trap ? "trap" : r < trap + 0.28 ? "gem" : r < trap + 0.4 ? "key" : r < trap + 0.5 ? "food" : "none", map: false });
+  }
+  if (paths.every(function (p) { return p.kind === "trap"; })) paths[rnd(3)].kind = "gem";   // かならず通れる道を残す
+  if (sinceKey >= 2 && !paths.some(function (p) { return p.kind === "key"; })) paths[rnd(3)].kind = "key";   // かぎは 3 回に 1 回は出る
+  if (Math.random() < 0.12) paths[rnd(3)].map = true;
+  for (i = 0; i < 3; i++) {
+    var p = paths[i];
+    p.hint = pick(HINT[p.kind]);
+    p.ch = p.kind === "trap" ? pick(CFG.bad) : p.kind === "gem" ? pick(CFG.good) : p.kind === "key" ? CFG.key : p.kind === "food" ? CFG.food : "🍃";
+  }
+}
+function arrive() {
+  var p = paths[pickI], x = LX[pickI];
+  sinceKey++; reveal = false;
+  if (p.kind === "gem") { combo++; best = Math.max(best, combo); var add = 1 + Math.floor(combo / 3); score += add; gotIt(x, 0.4, 2.6, "+" + add); chime(combo); say(p.ch + " 宝を 見つけた！"); }
+  else if (p.kind === "key") { keys++; sinceKey = 0; score += 3; gotIt(x, 0.4, 2.6, "かぎ " + keys + " / " + CFG.need); quake(unit() * 0.3, 0.15); say(CFG.key + " かぎを 手に入れた！"); }
+  else if (p.kind === "food") { lives = Math.min(CFG.lives, lives + 1); gotIt(x, 0.4, 2.6, "❤ +1"); say(p.ch + " ひと休み"); }
+  else if (p.kind === "trap") { lives--; combo = 0; ouch(x, 0.4, 2.6); say(p.ch + " わなだ！"); }
+  else { combo = 0; say("何もない…"); sfx("tap"); }
+  if (p.map) { reveal = true; pop(CFG.map + " 地図！", x, 1, 2.6, "#9be7ff"); }
+  if (lives <= 0) { finish(false, "（かぎ " + keys + " / " + CFG.need + "）"); return; }
+  if (keys >= CFG.need) { gateT = 1.5; say(CFG.gate + " 遺跡の とびらが 開いた！"); }
+}
+var game = {
+  start: function () { forks = 0; keys = 0; lives = CFG.lives; combo = 0; best = 0; sinceKey = 0; msgT = 0; heroX = 0; heroZ = 0; gateT = 0; reveal = false; phase = "choose"; makeFork(); },
+  press: function (i) {
+    if (phase !== "choose") return;
+    pickI = i; phase = "walk"; walkT = CFG.walkSec; sfx("tap");
+  },
+  update: function (dt) {
+    msgT -= dt;
+    if (phase === "walk") {
+      walkT -= dt; dist += dt * 3;
+      var k = Math.min(1, 1 - walkT / CFG.walkSec);
+      heroX = LX[pickI] * k; heroZ = 1.8 * k;
+      if (walkT <= 0) { phase = "result"; walkT = 1; arrive(); }
+    } else if (phase === "result") {
+      walkT -= dt;
+      if (walkT <= 0) {
+        if (gateT > 0) phase = "gate";
+        else { phase = "choose"; heroX = 0; heroZ = 0; makeFork(); }
+      }
+    } else if (phase === "gate") {
+      gateT -= dt; dist += dt * 2; heroZ += dt * 2;
+      if (gateT <= 0) finish(true, "（分かれ道 " + forks + "・コンボ最高 " + best + "）");
+    }
+  },
+  timeUp: function () { finish(false, "（かぎ " + keys + " / " + CFG.need + "）"); },
+  draw: function () {
+    drawWorld(dist / 0.8);
+    var u = unit(), items = [], i;
+    if (keys >= CFG.need) items.push({ ch: CFG.gate, x: 0, y: 0, z: 5.5, size: 320 });
+    for (i = 0; i < 3; i++) {
+      var p = paths[i];
+      if (!p) continue;
+      if (phase === "choose") {
+        items.push({ ch: p.hint, x: LX[i], y: 0, z: 2.6, size: 110 });
+        if (reveal) items.push({ ch: p.ch, x: LX[i], y: 0.75, z: 2.6, size: 70 });
+      } else if (phase === "result") items.push({ ch: p.ch, x: LX[i], y: 0, z: 2.6, size: i === pickI ? 130 : 70 });
+    }
+    items.push({ ch: CFG.hero, x: heroX, y: phase === "walk" ? Math.abs(Math.sin(T * 12)) * 0.08 : 0, z: HZ + heroZ, size: 100 });
+    drawAll(items);
+    if (state === "play") {
+      text(hearts(lives), 12, 24 + u * 1.6, u, "#ff8a8a", "left");
+      text(CFG.key + " " + keys + " / " + CFG.need, W - 12, 24 + u * 3.4, u, "#ffe27a", "right");
+      text("分かれ道 " + forks, W / 2, 24 + u * 1.6, u * 0.8, "#fff");
+      if (phase === "choose") { var h = reveal ? CFG.map + " 地図で 中身が見える！" : "どの道へ 進む？"; text(h, W / 2, H * 0.24, fitSize(h, u), "#fff"); }
+      if (msgT > 0) text(msg, W / 2, H * 0.31, fitSize(msg, u * 1.1), "#ffe27a");
+      showCombo(combo);
+    }
+  }
+};`,
+
+    stealth: String.raw`// 見つからずに進む（Issue #121。ホラーの定番「気配を読む・動かない・明かりで追いはらう」）: まん中のタップで 1 歩進む。出口まで CFG.goal 歩。
+// ときどき CFG.boss が ふり向く。先に 心臓の音と「…気配」で知らせ、ふり向いている間（👁）に 歩くと 見つかって ❤ が減り、3 歩もどされる。
+// 左右から CFG.bad が しのび寄る。その側をタップすると 明かり（CFG.light。電池を 1 つ使う）で 追いはらう。まん中に落ちている CFG.good を拾うと 電池がもどる。
+// ふり向く直前の「ぎりぎり」の 1 歩は 2 歩ぶん。夜明け（時間）までに 出口に着けば 勝ち
+var steps = 0, lives = 0, look = "calm", lookT = 0, ghosts = [], pickups = [], battery = 0, beamT = [0, 0, 0], msg = "", msgT = 0, bobT = 0, beatT = 0, caughtT = 0, spawnT = 0;
+function say(s) { msg = s; msgT = 1.3; }
+function setLook(s) {
+  look = s;
+  if (s === "calm") lookT = Math.max(1.2, CFG.calm - steps / CFG.goal * 1.5) + Math.random() * 1.5;
+  else if (s === "warn") { lookT = CFG.warnSec; beatT = 0; say("…気配が する"); }
+  else { lookT = CFG.watchSec; tone(90, 0.5, "sawtooth", 0.2, 60); }
+}
+function caught(s) {
+  lives--; ouch(0, 0.5, HZ + 0.5); say(s);
+  if (lives <= 0) finish(false, "（出口まで あと " + Math.max(0, CFG.goal - steps) + " 歩）");
+}
+var game = {
+  start: function () { steps = 0; lives = CFG.lives; ghosts = []; pickups = []; battery = CFG.battery; beamT = [0, 0, 0]; msgT = 0; caughtT = 0; spawnT = 2; setLook("calm"); },
+  press: function (i) {
+    if (caughtT > 0) return;
+    if (i === 1) {
+      if (look === "watch") { caughtT = 0.8; steps = Math.max(0, steps - 3); caught("見つかった！"); setLook("calm"); return; }
+      var add = look === "warn" && lookT < 0.35 ? 2 : 1, j;
+      steps += add; dist += 0.6 * add; bobT = 0.2; tone(look === "warn" ? 300 : 200, 0.05, "triangle", 0.12);
+      if (add > 1) { score += 2; pop("ぎりぎり！ +2 歩", 0, 0.9, HZ + 1, "#9be7ff"); }
+      for (j = pickups.length - 1; j >= 0; j--) {
+        pickups[j].z -= 0.6 * add;
+        if (pickups[j].z < HZ + 0.3) { battery = Math.min(CFG.battery + 3, battery + 2); score += 1; gotIt(0, 0.3, HZ + 0.4, "電池 +2"); pickups.splice(j, 1); }
+      }
+      if (Math.random() < 0.12) pickups.push({ z: 6, ch: pick(CFG.good) });
+      if (steps >= CFG.goal) { score += Math.ceil(timeLeft); finish(true, "（のこり ⏱ " + Math.ceil(timeLeft) + " が ボーナス）"); }
+      return;
+    }
+    var side = i === 0 ? 0 : 2;
+    if (battery <= 0) { say("電池が ない！"); tone(140, 0.1, "square", 0.1); return; }
+    battery--; beamT[side] = 0.35; tone(1200, 0.06, "square", 0.08);
+    for (var k = ghosts.length - 1; k >= 0; k--) {
+      if (ghosts[k].lane === side && ghosts[k].z < 6) { score += 1; burst(LX[side], 0.5, ghosts[k].z, "#ffffff", 10); pop("+1", LX[side], 0.8, ghosts[k].z); ghosts.splice(k, 1); chime(score); }
+    }
+  },
+  update: function (dt) {
+    msgT -= dt; caughtT -= dt; bobT -= dt; beamT[0] -= dt; beamT[2] -= dt; spawnT -= dt; lookT -= dt;
+    if (lookT <= 0) setLook(look === "calm" ? "warn" : look === "warn" ? "watch" : "calm");
+    if (look === "warn") { beatT -= dt; if (beatT <= 0) { beatT = 0.35; tone(70, 0.12, "sine", 0.35); } }   // 心臓の音
+    if (spawnT <= 0) { spawnT = Math.max(1.2, CFG.spawnEvery - steps / CFG.goal * 1.5); ghosts.push({ lane: rnd(2) * 2, z: 7, ch: pick(CFG.bad) }); }
+    for (var i = ghosts.length - 1; i >= 0; i--) {
+      ghosts[i].z -= CFG.speed * (1 + steps / CFG.goal) * dt;
+      if (ghosts[i].z < HZ + 0.3) { var gh = ghosts[i]; ghosts.splice(i, 1); caught(gh.ch + " に つかまれた！"); if (state !== "play") return; }
+    }
+  },
+  timeUp: function () { finish(false, "夜が明けた…（あと " + Math.max(0, CFG.goal - steps) + " 歩）"); },
+  draw: function () {
+    drawWorld(dist);
+    var u = unit(), items = [], i, bz = look === "watch" ? 5 : 6.5;
+    if (look === "warn") { g.fillStyle = "rgba(255,0,0," + (0.06 + 0.08 * Math.abs(Math.sin(T * 9))) + ")"; g.fillRect(0, 0, W, H); }
+    items.push({ ch: CFG.boss, x: 0, y: 0.2 + Math.sin(T * 2) * 0.05, z: bz, size: look === "watch" ? 260 : 190 });
+    if (look === "watch") items.push({ ch: "👁️", x: 0, y: 1.6, z: bz, size: 120 });
+    ghosts.forEach(function (gh) { items.push({ ch: gh.ch, x: LX[gh.lane], y: 0.2 + Math.sin(T * 4 + gh.z) * 0.1, z: gh.z, size: 100 }); });
+    pickups.forEach(function (p) { items.push({ ch: p.ch, x: 0, y: 0, z: p.z, size: 60 }); });
+    items.push({ ch: CFG.hero, x: 0, y: bobT > 0 ? 0.1 : 0, z: HZ, size: 90 });
+    drawAll(items);
+    for (i = 0; i < 3; i += 2) {   // 明かり
+      if (beamT[i] <= 0) continue;
+      var a = proj(LX[i] * 0.3, 0.5, HZ), b = proj(LX[i] * 1.2, 0.6, 5);
+      g.fillStyle = "rgba(255,250,200," + Math.min(0.6, beamT[i] * 2) + ")"; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x - u * 3, b.y); g.lineTo(b.x + u * 3, b.y); g.closePath(); g.fill();
+    }
+    if (state === "play") {
+      text(hearts(lives), 12, 24 + u * 1.6, u, "#ff8a8a", "left");
+      text(CFG.light + " " + battery, W - 12, 24 + u * 3.4, u, "#fff3a0", "right");
+      bar(W * 0.3, 24 + u * 1.1, W * 0.4, u * 0.35, steps / CFG.goal, CFG.line);   // 出口まで
+      var h = look === "watch" ? "👁 うごくな！" : look === "warn" ? "…気配" : "いまだ！ まん中で 進む";
+      text(h, W / 2, H * 0.22, fitSize(h, u * (look === "watch" ? 1.8 : 1.1)), look === "watch" ? "#ff6b5e" : look === "warn" ? "#ffb38a" : "#ffffff");
+      if (msgT > 0) text(msg, W / 2, H * 0.3, fitSize(msg, u), "#ffe27a");
+    }
+  }
+};`,
+
+    stack: String.raw`// つんで消す（Issue #121。落ちものパズルの定番「並べて消す・連鎖」）: 上の CFG.good の 1 こを、タップした列（3 列・CFG.rows 段）に落とす。
+// 同じ物が たて・よこ・ななめに 3 つ並ぶと消え、上の物が落ちて また並ぶと 連鎖で点が増える。CFG.wild は どの物の代わりにもなる。
+// CFG.bad（じゃま）は そろわないが、となりが消えると いっしょに消える。しばらく押さないと まん中に勝手に落ちる（だんだん早く）。次の 1 こを先に見せる。
+// 列が CFG.rows 段より高くなったら負け。時間までに CFG.need 点で 勝ち
+var cols = [[], [], []], cur = "", nxt = "", dropT = 0, fall = null, clearing = [], clearT = 0, chain = 0, bestChain = 0, msg = "", msgT = 0, placed = 0;
+function cellXY(c, r) { var cw = Math.min(W * 0.24, H * 0.12), ch = cw * 0.85; return { x: W / 2 + (c - 1) * cw, y: H * 0.9 - (r + 0.5) * ch, s: ch }; }
+function cell(ch, c, r) { var p = cellXY(c, r); g.font = (p.s * 0.8) + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#000"; g.fillText(ch, p.x, p.y); }
+function spark2(c, r, color, n) {   // 盤の上で 粒を飛ばす
+  var p = cellXY(c, r);
+  for (var i = 0; i < n; i++) { var a = Math.random() * 6.3, v = (0.5 + Math.random()) * p.s * 4; fx.push({ x: p.x, y: p.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - p.s * 3, t: 0.5 + Math.random() * 0.3, c: color, s: p.s * 0.12 }); }
+}
+function pop2(label, c, r) { var p = cellXY(c, r); pops.push({ s: label, x: p.x, y: p.y, t: 0.8, c: "#ffe27a" }); }
+function newPiece() {
+  var r = Math.random(), n = Math.min(CFG.good.length, placed > 20 ? 4 : 3);
+  if (placed > 6 && r < CFG.badRate) return pick(CFG.bad);
+  if (placed > 4 && r < CFG.badRate + CFG.wildRate) return CFG.wild;
+  return CFG.good[rnd(n)];
+}
+function isBad(x) { return CFG.bad.indexOf(x) >= 0; }
+function same(a, b, c) {   // 3 つが そろっているか（CFG.wild は 何にでもなる。じゃまは そろわない）
+  var cs = [a, b, c], k = "";
+  for (var i = 0; i < 3; i++) {
+    if (!cs[i] || isBad(cs[i])) return false;
+    if (cs[i] !== CFG.wild) { if (k && k !== cs[i]) return false; k = cs[i]; }
+  }
+  return true;
+}
+function at(c, r) { return c >= 0 && c < 3 && r >= 0 ? cols[c][r] : undefined; }
+function findClear() {
+  var hit = {}, c, r;
+  function mark(a) { for (var i = 0; i < a.length; i++) hit[a[i][0] + "_" + a[i][1]] = a[i]; }
+  for (r = 0; r <= CFG.rows + 1; r++) {
+    if (same(at(0, r), at(1, r), at(2, r))) mark([[0, r], [1, r], [2, r]]);
+    if (same(at(0, r), at(1, r + 1), at(2, r + 2))) mark([[0, r], [1, r + 1], [2, r + 2]]);
+    if (same(at(0, r + 2), at(1, r + 1), at(2, r))) mark([[0, r + 2], [1, r + 1], [2, r]]);
+    for (c = 0; c < 3; c++) if (same(at(c, r), at(c, r + 1), at(c, r + 2))) mark([[c, r], [c, r + 1], [c, r + 2]]);
+  }
+  Object.keys(hit).map(function (key) { return hit[key]; }).forEach(function (p) {   // となりの じゃまも いっしょに消える
+    [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(function (d) { var x = p[0] + d[0], y = p[1] + d[1], q = at(x, y); if (q && isBad(q)) hit[x + "_" + y] = [x, y]; });
+  });
+  return Object.keys(hit).map(function (key) { return hit[key]; });
+}
+function settle() {   // 置いたあと: そろった所があれば消す。なければ 次の 1 こ
+  clearing = findClear();
+  if (clearing.length) { chain++; bestChain = Math.max(bestChain, chain); clearT = 0.35; return; }
+  for (var c = 0; c < 3; c++) if (cols[c].length > CFG.rows) { finish(false, "（連鎖 最高 " + bestChain + "）"); return; }
+  cur = nxt; nxt = newPiece(); dropT = Math.max(1.2, CFG.dropSec - placed * 0.04);
+}
+function removeCleared() {
+  var add = clearing.length * chain, top = clearing[0];
+  score += add;
+  clearing.forEach(function (p) { cols[p[0]][p[1]] = null; spark2(p[0], p[1], CFG.spark, 6); });
+  for (var c = 0; c < 3; c++) cols[c] = cols[c].filter(function (x) { return !!x; });
+  pop2("+" + add, top[0], top[1]); chime(chain * 2);
+  if (chain >= 2) { msg = chain + " 連鎖！"; msgT = 1.2; quake(unit() * 0.25 * chain, 0.25); stopT = 0.06; tone(660 + chain * 110, 0.15, "square", 0.18); }
+  else sfx("good");
+  clearing = [];
+  settle();   // 落ちたあとに また そろうか
+}
+function drop(i) {
+  if (fall || clearing.length || !cur || state !== "play") return;
+  fall = { c: i, ch: cur, y: CFG.rows + 0.8, to: cols[i].length }; cur = ""; sfx("tap");
+}
+var game = {
+  start: function () { cols = [[], [], []]; placed = 0; chain = 0; bestChain = 0; fall = null; clearing = []; msgT = 0; cur = newPiece(); nxt = newPiece(); dropT = CFG.dropSec; },
+  press: function (i) { drop(i); },
+  update: function (dt) {
+    msgT -= dt;
+    if (fall) {
+      fall.y -= dt * 16;
+      if (fall.y <= fall.to) { cols[fall.c].push(fall.ch); placed++; fall = null; sfx("land"); chain = 0; settle(); }
+      return;
+    }
+    if (clearing.length) { clearT -= dt; if (clearT <= 0) removeCleared(); return; }
+    dropT -= dt;
+    if (dropT <= 0) drop(1);   // しばらく押さないと まん中に落ちる
+  },
+  timeUp: function () { finish(score >= CFG.need, "（めあて " + CFG.need + "・連鎖 最高 " + bestChain + "）"); },
+  draw: function () {
+    drawWorld(T * 0.2);
+    var u = unit(), c, r, k, cw = Math.min(W * 0.24, H * 0.12), chh = cw * 0.85, L = W / 2 - cw * 1.5, B = H * 0.9, Tp = B - CFG.rows * chh;
+    g.fillStyle = "rgba(0,0,0,0.35)"; g.fillRect(L, Tp, cw * 3, B - Tp);
+    g.strokeStyle = "rgba(255,255,255,0.5)"; g.lineWidth = 2;
+    for (c = 0; c <= 3; c++) { g.beginPath(); g.moveTo(L + c * cw, Tp); g.lineTo(L + c * cw, B); g.stroke(); }
+    g.strokeStyle = "rgba(255,90,90,0.9)"; g.beginPath(); g.moveTo(L, Tp); g.lineTo(L + cw * 3, Tp); g.stroke();   // ここより上に積むと負け
+    for (c = 0; c < 3; c++) for (r = 0; r < cols[c].length; r++) {
+      var on = false;
+      for (k = 0; k < clearing.length; k++) if (clearing[k][0] === c && clearing[k][1] === r) on = true;
+      if (on && Math.floor(clearT * 20) % 2) continue;   // 消える物は 点滅
+      cell(cols[c][r], c, r);
+    }
+    if (fall) cell(fall.ch, fall.c, fall.y);
+    if (cur) cell(cur, 1, CFG.rows + 0.8 + Math.sin(T * 5) * 0.08);
+    if (state === "play") {
+      if (cur) bar(L, B + 6, cw * 3, u * 0.3, dropT / CFG.dropSec, dropT < 1 ? "#ff6b5e" : "#9be7ff");   // まん中に勝手に落ちるまで
+      text("つぎ " + nxt, W - 12, 24 + u * 3.4, u, "#fff", "right");
+      text("めあて " + CFG.need, 12, 24 + u * 1.6, u * 0.8, "#fff", "left");
+      if (msgT > 0) text(msg, W / 2, H * 0.3, u * (1.4 + msgT * 0.5), "#ffe27a");
+    }
+  }
+};`,
+
+    fish: String.raw`// 釣り（Issue #121。釣りゲームの定番「投げる・合わせる・糸の張りを見て巻く」）: 列をタップして そこへ投げる（左は浅い・右は深い。深いほど 大物と めずらしい CFG.rare）。
+// 魚が かかると「！」。CFG.biteSec 秒のうちに タップで合わせる（早すぎると 逃げる）。合わせたら タップで巻く。巻くと 糸が張る（張りの棒が 赤の先まで行くと 切れる）。
+// 魚が あばれる（⚡）間は 張りが 上がりやすく、魚も 遠ざかるので、手を止めて待つ。よせる棒が 0 になると 逃げられる。続けて釣ると コンボ。
+// 糸（❤）が 切れるたびに 1 つ減る。時間までに CFG.need 点で 勝ち
+var mode = "cast", lineAt = 1, waitT = 0, biteT = 0, prog = 0, tense = 0, runT = 0, runIn = 0, fish = null, lives = 0, combo = 0, best = 0, msg = "", msgT = 0, caught = 0;
+function say(s) { msg = s; msgT = 1.4; }
+function reset(s) { mode = "cast"; fish = null; prog = 0; tense = 0; runT = 0; if (s) say(s); }
+function hook() {   // どの魚が来るか（深いほど 重く 点が高い）
+  var lo = lineAt === 2 ? 1 : 0, hi = lineAt === 0 ? 1 : lineAt === 1 ? 2 : 3, rare = Math.random() < (lineAt === 2 ? 0.12 : lineAt === 1 ? 0.04 : 0);
+  var f = rare ? CFG.rare : CFG.fish[Math.min(CFG.fish.length - 1, lo + rnd(hi - lo + 1))];
+  fish = { ch: f[0], pts: f[1], w: f[2], rare: rare };
+}
+function landFish() {
+  combo++; best = Math.max(best, combo); caught++;
+  var add = fish.pts + Math.floor(combo / 3), was = fish;
+  score += add; gotIt(LX[lineAt], 0.6, 1.5, was.ch + " +" + add); chime(combo);
+  if (was.rare) { quake(unit() * 0.8, 0.4); stopT = 0.12; pop("めずらしい！", 0, 1.4, 2, "#ffe27a"); }
+  reset(was.ch + " を 釣った！");
+}
+var game = {
+  start: function () { lives = CFG.lives; combo = 0; best = 0; caught = 0; msgT = 0; reset(""); },
+  press: function (i) {
+    if (mode === "cast") { lineAt = i; mode = "wait"; waitT = 0.8 + Math.random() * CFG.waitSec; hook(); tone(500, 0.15, "triangle", 0.15, 250); burst(LX[i], 0, 4, "#ffffff", 8); return; }
+    if (mode === "wait") { combo = 0; reset("早すぎて 逃げられた…"); sfx("tap"); return; }
+    if (mode === "bite") { mode = "reel"; prog = 0.3; tense = 0.3; runIn = 1 + Math.random() * 1.5; runT = 0; say("かかった！ タップで 巻く"); quake(unit() * 0.3, 0.15); sfx("good"); return; }
+    prog += CFG.reel / fish.w; tense += CFG.pull * (runT > 0 ? 2 : 1); tone(300 + prog * 400, 0.04, "square", 0.08);
+    if (prog >= 1) landFish();
+  },
+  update: function (dt) {
+    msgT -= dt; dist += dt * 0.3;
+    if (mode === "wait") { waitT -= dt; if (waitT <= 0) { mode = "bite"; biteT = CFG.biteSec; tone(1000, 0.08, "square", 0.2); tone(1300, 0.08, "square", 0.2, 0, 0.1); } }
+    else if (mode === "bite") { biteT -= dt; if (biteT <= 0) { combo = 0; reset("合わせが おそかった…"); } }
+    else if (mode === "reel") {
+      runIn -= dt; runT -= dt;
+      if (runIn <= 0) { runT = 0.8 + Math.random() * 0.5 * fish.w; runIn = runT + 1 + Math.random() * 2; tone(150, 0.2, "sawtooth", 0.12); }   // あばれる
+      tense = Math.max(0, tense + (runT > 0 ? 0.3 * fish.w : -0.45) * dt);
+      prog -= (runT > 0 ? 0.15 : 0.04) * fish.w * dt;
+      if (tense >= 1) {
+        lives--; combo = 0; ouch(LX[lineAt], 0.4, 2);
+        if (lives <= 0) { finish(false, "（釣った " + caught + " ひき）"); return; }
+        reset("糸が 切れた！"); return;
+      }
+      if (prog <= 0) { combo = 0; reset("逃げられた…"); }
+    }
+  },
+  timeUp: function () { finish(score >= CFG.need, "（めあて " + CFG.need + "・" + caught + " ひき）"); },
+  draw: function () {
+    drawWorld(dist / 0.8);
+    var u = unit(), lz = 4, items = [{ ch: CFG.hero, x: 0, y: 0, z: HZ - 0.3, size: 110 }];
+    if (mode !== "cast" && fish) {
+      var bob = mode === "bite" ? Math.abs(Math.sin(T * 20)) * 0.15 : Math.sin(T * 3) * 0.03, fz = lz - (mode === "reel" ? prog * 2.5 : 0), tt = Math.min(1, tense);
+      var p0 = proj(0.3, 1.2, HZ - 0.3), p1 = proj(LX[lineAt], bob, fz);
+      g.strokeStyle = mode === "reel" ? "rgb(255," + Math.floor(255 * (1 - tt)) + "," + Math.floor(255 * (1 - tt)) + ")" : "rgba(255,255,255,0.8)"; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(p0.x, p0.y); g.lineTo(p1.x, p1.y); g.stroke();
+      items.push({ ch: mode === "reel" ? fish.ch : CFG.float, x: LX[lineAt] + (mode === "reel" && runT > 0 ? Math.sin(T * 30) * 0.08 : 0), y: bob, z: fz, size: mode === "reel" ? 80 + fish.w * 20 : 45 });
+      if (mode === "wait") { g.globalAlpha = 0.35; sprite(fish.ch, LX[lineAt] + Math.sin(T * 2) * 0.4, 0, lz + 0.6 + Math.cos(T * 2) * 0.3, 60); g.globalAlpha = 1; }   // 寄ってくる 魚の影
+    } else for (var i = 0; i < 3; i++) ring(LX[i], lz, "rgba(255,255,255," + (0.15 + 0.1 * Math.sin(T * 3 + i)) + ")", 0.45);   // 投げられる所
+    drawAll(items);
+    if (state === "play") {
+      text(hearts(lives), 12, 24 + u * 1.6, u, "#ff8a8a", "left");
+      text("めあて " + CFG.need, W - 12, 24 + u * 3.4, u * 0.8, "#fff", "right");
+      var h = mode === "cast" ? "どこに 投げる？（右ほど 深い）" : mode === "wait" ? "まって…" : mode === "bite" ? "！ いま タップ！" : runT > 0 ? "⚡ あばれてる！ 手を止めて" : "タップで 巻く";
+      text(h, W / 2, H * 0.22, fitSize(h, u * (mode === "bite" ? 2 : 1.1)), mode === "bite" ? "#ffe27a" : mode === "reel" && runT > 0 ? "#ff9a8a" : "#ffffff");
+      if (mode === "reel") {
+        bar(W * 0.25, H * 0.27, W * 0.6, u * 0.5, prog, "#5ed17a");
+        bar(W * 0.25, H * 0.27 + u, W * 0.6, u * 0.5, tense, tense > 0.75 ? "#ff6b5e" : "#ffe27a");
+        text("よせる", W * 0.25 - 8, H * 0.27 + u * 0.25, u * 0.6, "#fff", "right");
+        text("張り", W * 0.25 - 8, H * 0.27 + u * 1.25, u * 0.6, "#fff", "right");
+      }
+      if (msgT > 0) text(msg, W / 2, H * 0.37, fitSize(msg, u), "#ffe27a");
+      showCombo(combo);
+    }
+  }
+};`,
+
+    cook: String.raw`// お店をまわす（Issue #121。料理の経営ゲームの定番「注文・同時に作る・待てる時間の棒・チップ」）: 3 つの台で それぞれ CFG.dishes の 1 品を作る。
+// 台をタップすると 作りはじめ、できあがり（✨）を もう一度タップすると、その品を待つ客のうち いちばん待った人に出す。出さずに置くと こげる（🔥。タップで 片づける）。
+// 客（CFG.guests）は 注文と 待てる時間の棒を持って 並ぶ。早く出すほど チップが多い。待ちきれずに 帰ると ❤ が減る。続けて出すと コンボ。
+// ときどき 急ぎの客（CFG.vip。チップ 3 倍）。半分すぎたら「混んできた！」と知らせて 客が増える。時間までに 💰 CFG.need で 勝ち
+var stoves = [], guests = [], lives = 0, combo = 0, best = 0, comeT = 0, rush = false, msg = "", msgT = 0, served = 0;
+function say(s) { msg = s; msgT = 1.4; }
+function seatX(k) { return -1.5 + k; }
+function addGuest() {
+  var vip = Math.random() < CFG.vipRate, pat = (vip ? 0.6 : 1) * CFG.patience * (rush ? 0.85 : 1);
+  guests.push({ ch: vip ? CFG.vip : pick(CFG.guests), want: rnd(3), pat: pat, max: pat, vip: vip, x: 2.6 });
+}
+var game = {
+  start: function () { stoves = [{ st: "idle", t: 0 }, { st: "idle", t: 0 }, { st: "idle", t: 0 }]; guests = []; lives = CFG.lives; combo = 0; best = 0; comeT = 0.8; rush = false; msgT = 0; served = 0; },
+  press: function (i) {
+    var s = stoves[i];
+    if (s.st === "idle") { s.st = "cook"; s.t = CFG.cookSec[i]; tone(400, 0.06, "triangle", 0.15); return; }
+    if (s.st === "cook") { say(CFG.dishes[i] + " まだ できていない"); sfx("tap"); return; }
+    if (s.st === "burnt") { s.st = "idle"; say("こげたのを 片づけた"); sfx("tap"); return; }
+    var k = -1;   // できあがり: その品を待つ客のうち、のこりの時間が いちばん少ない人へ
+    for (var j = 0; j < guests.length; j++) if (guests[j].want === i && (k < 0 || guests[j].pat < guests[k].pat)) k = j;
+    if (k < 0) { say(CFG.dishes[i] + " を待つ客が いない"); sfx("tap"); return; }
+    var gu = guests[k], tip = Math.round(CFG.tip * gu.pat / gu.max * (gu.vip ? 3 : 1));
+    combo++; best = Math.max(best, combo); served++;
+    var add = CFG.prices[i] + tip + Math.floor(combo / 4);
+    score += add; gotIt(gu.x, 0.5, 3.2, "+" + add + " 💰"); chime(combo);
+    if (gu.vip) { quake(unit() * 0.4, 0.2); pop("また 来るよ！", 0, 1.4, 3, "#ffe27a"); }
+    guests.splice(k, 1); s.st = "idle";
+  },
+  update: function (dt) {
+    var i;
+    msgT -= dt;
+    if (!rush && timeLeft < CFG.seconds * 0.5) { rush = true; say("⚠ 混んできた！"); tone(220, 0.3, "square", 0.15); }
+    comeT -= dt;
+    if (comeT <= 0) { comeT = (rush ? 0.6 : 1) * CFG.comeEvery * (0.7 + Math.random() * 0.6); if (guests.length < 4) addGuest(); }
+    for (i = 0; i < 3; i++) {
+      var s = stoves[i];
+      if (s.st === "cook") { s.t -= dt; if (s.t <= 0) { s.st = "ready"; s.t = CFG.burnSec; tone(880, 0.08, "square", 0.12); } }
+      else if (s.st === "ready") { s.t -= dt; if (s.t <= 0) { s.st = "burnt"; combo = 0; flashOn("rgba(255,120,0,0.25)", 0.2); sfx("bad"); say(CFG.dishes[i] + " が こげた！"); } }
+    }
+    for (i = guests.length - 1; i >= 0; i--) {
+      var gu = guests[i];
+      gu.x += (seatX(i) - gu.x) * Math.min(1, dt * 6);
+      gu.pat -= dt;
+      if (gu.pat <= 0) {
+        guests.splice(i, 1); lives--; combo = 0; ouch(gu.x, 0.5, 3.2); say(gu.ch + " が 帰ってしまった");
+        if (lives <= 0) { finish(false, "（💰 " + score + " / " + CFG.need + "）"); return; }
+      }
+    }
+  },
+  timeUp: function () { finish(score >= CFG.need, "（めあて 💰 " + CFG.need + "・" + served + " 人）"); },
+  draw: function () {
+    drawWorld(0);
+    var u = unit(), items = [], i;
+    for (i = 0; i < guests.length; i++) items.push({ ch: guests[i].ch, x: guests[i].x, y: 0, z: 3.2, size: 120 });
+    for (i = 0; i < 3; i++) {
+      var s = stoves[i];
+      items.push({ ch: s.st === "burnt" ? "🔥" : CFG.stove, x: LX[i], y: 0, z: 1, size: 100 });
+      if (s.st === "ready") items.push({ ch: CFG.dishes[i], x: LX[i], y: 0.45 + Math.sin(T * 6) * 0.05, z: 1, size: 75 });
+    }
+    drawAll(items);
+    for (i = 0; i < guests.length; i++) {   // 注文の ふきだしと 待てる時間の棒
+      var gu = guests[i], p = proj(gu.x, 0, 3.2), sz = 120 * p.k * u / 20, by = p.y - sz * 1.5;
+      g.fillStyle = gu.vip ? "rgba(255,236,150,0.95)" : "rgba(255,255,255,0.9)"; g.fillRect(p.x - sz * 0.45, by - sz * 0.45, sz * 0.9, sz * 0.5);
+      g.font = (sz * 0.38) + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#000"; g.fillText(CFG.dishes[gu.want], p.x, by - sz * 0.2);
+      bar(p.x - sz * 0.45, by + sz * 0.1, sz * 0.9, Math.max(3, sz * 0.08), gu.pat / gu.max, gu.pat / gu.max < 0.3 ? "#ff6b5e" : "#5ed17a");
+    }
+    for (i = 0; i < 3; i++) {   // 台の名前と 作っている間の棒・こげるまでの棒
+      var st = stoves[i], q = proj(LX[i], 0, 1), sq = 100 * q.k * u / 20;
+      text(CFG.dishes[i], q.x, q.y + u * 0.9, u * 0.9, "#fff");
+      if (st.st === "cook") bar(q.x - sq / 2, q.y - sq * 1.3, sq, Math.max(4, sq * 0.08), 1 - st.t / CFG.cookSec[i], "#ffe27a");
+      else if (st.st === "ready") { bar(q.x - sq / 2, q.y - sq * 1.3, sq, Math.max(4, sq * 0.08), st.t / CFG.burnSec, "#ff9a5e"); text("✨ できた", q.x, q.y - sq * 1.6, u * 0.8, "#ffe27a"); }
+    }
+    if (state === "play") {
+      text(hearts(lives), 12, 24 + u * 1.6, u, "#ff8a8a", "left");
+      bar(W * 0.3, 24 + u * 1.1, W * 0.4, u * 0.35, score / CFG.need, score >= CFG.need ? "#5ed17a" : "#ffe27a");   // めあてまで
+      if (msgT > 0) text(msg, W / 2, H * 0.2, fitSize(msg, u), "#ffe27a");
+      showCombo(combo);
+    }
+  }
+};`,
+
+    fight: String.raw`// 格闘（Issue #121。対戦格闘の定番「読み合い・ガード・コンボ・必殺ゲージ」）: 左＝ガード、まん中＝パンチ、右＝必殺（ゲージが満タンのとき）。
+// あいては わざの前に かまえる（👊 うつ・✋ つかむ）。うつ は ガードで防ぐ。つかむ は ガードできないので、かまえの間に パンチで止める（カウンターで 2 倍）。
+// あいてが 🛡 で守っている間の パンチは 効かない（必殺は 守りをこわす）。パンチを 続けて当てると コンボで 力が増える。当てる・防ぐと ゲージがたまる。
+// CFG.need 人 たおせば 勝ち（最後は ボス CFG.boss）
+var foeHp = 0, foeMax = 1, myHp = 0, level = 0, fst = "idle", fT = 0, kind = "hit", guardT = 0, punchT = 0, meter = 0, hits = 0, hitsT = 0, best = 0, msg = "", msgT = 0, dieT = 0, lunge = 0, wob = 0;
+function isBoss() { return level >= CFG.need; }
+function speed() { return 1 + (level - 1) * 0.15 + (isBoss() ? 0.15 : 0); }
+function newFoe() { level++; foeMax = CFG.foeHp + (level - 1) * CFG.foeUp + (isBoss() ? CFG.bossHp : 0); foeHp = foeMax; fst = "idle"; fT = 1.2; }
+function say(s) { msg = s; msgT = 1; }
+function hurtFoe(d, label, big) {
+  foeHp -= d; wob = 0.25;
+  pop("-" + d, 0, 1.3, 1.8, big ? "#ffe27a" : "#ffffff"); burst(0, 0.8, 1.8, big ? "#ffe27a" : "#ffffff", big ? 24 : 8);
+  quake(unit() * (big ? 1 : 0.3), big ? 0.3 : 0.1); stopT = big ? 0.12 : 0.04;
+  if (label) say(label);
+  if (foeHp <= 0) {
+    score++; dieT = 0.8; fst = "down"; say((isBoss() ? "ボスを " : "") + "たおした！"); sfx("good");
+    if (score >= CFG.need) finish(true, "（コンボ最高 " + best + "）");
+  }
+}
+var game = {
+  start: function () { level = 0; newFoe(); myHp = CFG.myHp; meter = 0; hits = 0; hitsT = 0; best = 0; guardT = 0; punchT = 0; dieT = 0; msgT = 0; lunge = 0; wob = 0; },
+  press: function (i) {
+    if (dieT > 0) return;
+    if (i === 0) { guardT = CFG.guardSec; tone(300, 0.05, "triangle", 0.12); return; }
+    if (i === 2) {
+      if (meter < 1) { say("ゲージが たりない"); sfx("tap"); return; }
+      meter = 0; guardT = 0; flashOn("rgba(255,230,120,0.4)", 0.25); tone(220, 0.3, "sawtooth", 0.25, 880);
+      if (fst === "wind" || fst === "block") { fst = "idle"; fT = 1.2 / speed(); }
+      hurtFoe(CFG.special, "必殺！", true); return;
+    }
+    if (punchT > 0) return;
+    punchT = 0.22; guardT = 0;
+    if (fst === "block") { hits = 0; say("🛡 はじかれた！"); tone(200, 0.06, "square", 0.1); return; }
+    hits = hitsT > 0 ? hits + 1 : 1; hitsT = 0.9; best = Math.max(best, hits);
+    var counter = fst === "wind", d = (CFG.punch + Math.floor(hits / 2)) * (counter ? 2 : 1);
+    meter = Math.min(1, meter + CFG.gain);
+    if (counter) { fst = "idle"; fT = 1 / speed(); }
+    sfx("shot"); hurtFoe(d, counter ? "カウンター！" : hits >= 3 ? hits + " HIT！" : "", counter);
+  },
+  update: function (dt) {
+    msgT -= dt; guardT -= dt; punchT -= dt; hitsT -= dt; lunge -= dt; wob -= dt;
+    if (hitsT <= 0) hits = 0;
+    if (dieT > 0) { dieT -= dt; if (dieT <= 0) { newFoe(); say(isBoss() ? "ボスが あらわれた！" : "つぎの あいて！"); } return; }
+    fT -= dt;
+    if (fT > 0) return;
+    if (fst === "idle") {   // つぎの手を えらぶ（守る か、かまえて うつ・つかむ）
+      if (Math.random() < CFG.blockRate) { fst = "block"; fT = 0.9; }
+      else { fst = "wind"; kind = Math.random() < CFG.grabRate ? "grab" : "hit"; fT = CFG.tell / speed(); tone(kind === "grab" ? 520 : 180, 0.12, "square", 0.12); }
+    } else if (fst === "wind") {
+      lunge = 0.3;
+      var d = CFG.foeDmg + Math.floor((level - 1) / 2) + (isBoss() ? 2 : 0);
+      if (kind === "hit" && guardT > 0) { meter = Math.min(1, meter + CFG.gain); say("ガード！"); burst(0, 0.6, 0.9, "#9be7ff", 8); tone(900, 0.05, "square", 0.12); }
+      else {
+        if (kind === "grab" && guardT > 0) d += 1;   // つかみは ガードを こえる
+        myHp -= d; hits = 0; ouch(0, 0.5, 0.9); say((kind === "grab" ? "つかまれた！ -" : "くらった！ -") + d);
+        if (myHp <= 0) { finish(false, "（たおした " + score + " / " + CFG.need + "）"); return; }
+      }
+      fst = "idle"; fT = (0.6 + Math.random() * 0.8) / speed();
+    } else { fst = "idle"; fT = 0.5 / speed(); }
+  },
+  timeUp: function () { finish(score >= CFG.need, "（めあて " + CFG.need + "）"); },
+  draw: function () {
+    drawWorld(0);
+    var u = unit(), ch = isBoss() && CFG.boss ? CFG.boss : CFG.foes[(level - 1) % CFG.foes.length], big = isBoss() ? 480 : 380, i;
+    var fz = 2 - (lunge > 0 ? Math.sin(lunge / 0.3 * 3.14) * 0.9 : 0) - (fst === "wind" ? 0.15 : 0), fs = dieT > 0 ? big * dieT / 0.8 : big;
+    if (fs > 5) sprite(ch, wob > 0 ? Math.sin(T * 60) * 0.12 : 0, 0.05 + Math.sin(T * 4) * 0.04, fz, fs);
+    if (dieT <= 0 && (fst === "wind" || fst === "block")) {   // あいての かまえ（先に見せる）
+      var icon = fst === "block" ? "🛡️" : kind === "grab" ? "✋" : "👊", pp = proj(0.8, 1.6, fz);
+      g.font = (u * (2 + Math.abs(Math.sin(T * 12)) * 0.6)) + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#000"; g.fillText(icon, pp.x, pp.y);
+    }
+    sprite(CFG.hero, -1.1, 0, 0.2, 200);
+    if (guardT > 0) sprite("🛡️", -0.7, 0.3, 0.1, 140);
+    bar(W * 0.25, H * 0.12, W * 0.5, u * 0.6, foeHp / foeMax, "#ff6b5e");
+    text((isBoss() ? "ボス　" : "") + "あいて " + level + " / " + CFG.need, W / 2, H * 0.12 - u * 0.9, u * 0.8, "#fff");
+    var tell = dieT > 0 ? "" : fst === "wind" ? (kind === "grab" ? "✋ つかみ → パンチで 止める" : "👊 こうげき → ガード") : fst === "block" ? "🛡 守り → 必殺で こわす" : "";
+    if (tell) text(tell, W / 2, H * 0.12 + u * 1.5, fitSize(tell, u * 0.9), fst === "wind" ? "#ff9a8a" : "#9be7ff");
+    if (msgT > 0) text(msg, W / 2, H * 0.5, fitSize(msg, u * (1.2 + msgT * 0.6)), "#ffe27a");
+    text(CFG.hero + " " + Math.max(0, myHp) + " / " + CFG.myHp, W / 2, H * 0.7, u, "#fff");
+    bar(W * 0.25, H * 0.7 + u * 0.8, W * 0.5, u * 0.45, myHp / CFG.myHp, "#5ed17a");
+    bar(W * 0.25, H * 0.7 + u * 1.6, W * 0.5, u * 0.35, meter, meter >= 1 ? "#ffe27a" : "#9b8cff");   // 必殺の ゲージ
+    var labels = ["🛡 ガード", "👊 パンチ", meter >= 1 ? "💥 必殺！" : "💥 必殺"];
+    for (i = 0; i < 3; i++) {
+      var x = W * i / 3 + 6, y = H * 0.84, w = W / 3 - 12, h = H * 0.13;
+      g.globalAlpha = i === 2 && meter < 1 ? 0.45 : 0.9; g.fillStyle = CFG.button; g.fillRect(x, y, w, h); g.globalAlpha = 1;
+      text(labels[i], x + w / 2, y + h / 2, fitSize(labels[i], u, w - 8), "#fff");
+    }
+    if (state === "play") showCombo(hits);
+  }
+};`,
+
+    cards: String.raw`// 21（Issue #121。トランプの定番「ひく・とめる・倍にする」）: 手札の合計を 21 に近づける。21 を こえたら 負け。親（CFG.dealer）は 17 以上になるまで ひく。
+// 左＝もう 1 枚ひく、まん中＝とめる、右＝かけを 倍にして 1 枚だけひく（最初の 2 枚のときだけ）。A は 1 か 11、J・Q・K は 10。
+// 勝つと かけた分（CFG.bet）だけ チップ（CFG.chip）が増え、最初の 2 枚で 21 なら 1.5 倍。続けて勝つと コンボで おまけ。
+// チップが CFG.need になれば 勝ち、0 になれば 負け
+var deck = [], me = [], dl = [], chips = 0, bet = 0, ph = "deal", phT = 0, streak = 0, best = 0, msg = "", msgT = 0, msgC = "#fff", rounds = 0, hidden = true;
+var SUITS = ["♠", "♥", "♦", "♣"], RANKS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
+function draw1() {   // 山から 1 枚（なくなったら 新しい山）
+  if (!deck.length) for (var s = 0; s < 4; s++) for (var r = 0; r < 13; r++) deck.push({ s: s, r: r });
+  return deck.splice(rnd(deck.length), 1)[0];
+}
+function total(h) { var t = 0, a = 0; for (var i = 0; i < h.length; i++) { var r = h[i].r; t += r === 0 ? 11 : r >= 9 ? 10 : r + 1; if (r === 0) a++; } while (t > 21 && a > 0) { t -= 10; a--; } return t; }
+function say(s, c) { msg = s; msgC = c || "#ffffff"; msgT = 1.6; }
+function newRound() { rounds++; me = []; dl = []; hidden = true; bet = Math.min(CFG.bet, chips); ph = "deal"; phT = 0.3; }
+function settle(win, mult) {   // 1 勝ち・0 引き分け・-1 負け
+  hidden = false; ph = "result"; phT = 1.5;
+  if (win > 0) {
+    streak++; best = Math.max(best, streak);
+    var add = Math.round(bet * (mult || 1)) + (streak >= 2 ? streak - 1 : 0);
+    chips += add; gotIt(0, 0.6, 2, "+" + add + " " + CFG.chip); chime(streak);
+    if (mult > 1) { quake(unit() * 0.5, 0.25); stopT = 0.1; }
+  } else if (win < 0) { streak = 0; chips -= bet; ouch(0, 0.6, 2); }
+  else { say("引き分け", "#dddddd"); sfx("tap"); }
+}
+function stand() { ph = "dealer"; hidden = false; phT = 0.6; }
+function dealerPlay() {
+  if (total(dl) < 17) { dl.push(draw1()); tone(600, 0.04, "triangle", 0.12); phT = 0.55; return; }
+  var a = total(me), b = total(dl);
+  if (b > 21) { say("親が 21 を こえた！ 勝ち", "#ffe27a"); settle(1); }
+  else if (a > b) { say(a + " 対 " + b + "　勝ち！", "#ffe27a"); settle(1); }
+  else if (a < b) { say(a + " 対 " + b + "　負け…", "#ff9a8a"); settle(-1); }
+  else settle(0);
+}
+function bust() { say(total(me) + "　21 を こえた…", "#ff9a8a"); settle(-1); }
+function card(c, x, y, w, back) {
+  var h = w * 1.4;
+  g.fillStyle = back ? CFG.back : "#ffffff"; g.fillRect(x - w / 2, y - h / 2, w, h);
+  g.strokeStyle = "rgba(0,0,0,0.5)"; g.lineWidth = 2; g.strokeRect(x - w / 2, y - h / 2, w, h);
+  if (back) return;
+  g.fillStyle = c.s === 1 || c.s === 2 ? "#d11" : "#111"; g.textAlign = "center"; g.textBaseline = "middle";
+  g.font = "bold " + (w * 0.34) + "px system-ui, sans-serif"; g.fillText(RANKS[c.r], x, y - h * 0.18);
+  g.font = (w * 0.42) + "px system-ui, sans-serif"; g.fillText(SUITS[c.s], x, y + h * 0.2);
+}
+var game = {
+  start: function () { deck = []; chips = CFG.chips; streak = 0; best = 0; rounds = 0; msgT = 0; score = chips; newRound(); },
+  press: function (i) {
+    if (ph !== "me") return;
+    if (i === 0) { me.push(draw1()); sfx("tap"); if (total(me) > 21) bust(); else if (total(me) === 21) stand(); return; }
+    if (i === 1) { stand(); sfx("tap"); return; }
+    if (me.length !== 2 || chips < bet * 2) { say(me.length !== 2 ? "倍は 最初の 2 枚の ときだけ" : "チップが たりない"); sfx("tap"); return; }
+    bet *= 2; me.push(draw1()); say("かけを 倍にした！", "#9be7ff"); tone(880, 0.1, "square", 0.15);
+    if (total(me) > 21) bust(); else stand();
+  },
+  update: function (dt) {
+    msgT -= dt; phT -= dt; score = chips;
+    if (phT > 0) return;
+    if (ph === "deal") {   // 1 枚ずつ 配る（あなた → 親 → あなた → 親。親の 2 枚目は ふせる）
+      if (me.length < 2 || dl.length < 2) { if (me.length <= dl.length) me.push(draw1()); else dl.push(draw1()); tone(600, 0.04, "triangle", 0.12); phT = 0.25; return; }
+      ph = "me";
+      if (total(me) === 21) { hidden = false; if (total(dl) === 21) settle(0); else { say("21 そろい！ 1.5 倍", "#ffe27a"); settle(1, 1.5); } }
+      return;
+    }
+    if (ph === "dealer") { dealerPlay(); return; }
+    if (ph === "result") {
+      if (chips >= CFG.need) { finish(true, "（" + rounds + " 回で）"); return; }
+      if (chips <= 0) { finish(false, "（" + rounds + " 回）"); return; }
+      newRound();
+    }
+  },
+  timeUp: function () { finish(chips >= CFG.need, "（" + CFG.chip + " " + chips + " / " + CFG.need + "）"); },
+  draw: function () {
+    drawWorld(0);
+    var u = unit(), w = Math.min(W * 0.16, H * 0.1), i, n;
+    sprite(CFG.dealer, 0, 0.2, 4.5, 200);
+    n = dl.length; for (i = 0; i < n; i++) card(dl[i], W / 2 + (i - (n - 1) / 2) * w * 0.75, H * 0.36, w, i === 1 && hidden);
+    n = me.length; for (i = 0; i < n; i++) card(me[i], W / 2 + (i - (n - 1) / 2) * w * 0.75, H * 0.62, w, false);
+    if (dl.length) text("親 " + (hidden ? "?" : total(dl)), W / 2, H * 0.36 - w * 0.95, u * 0.9, "#ffffff");
+    if (me.length) text("あなた " + total(me), W / 2, H * 0.62 + w * 0.95, u, total(me) > 21 ? "#ff9a8a" : "#ffe27a");
+    if (msgT > 0) text(msg, W / 2, H * 0.49, fitSize(msg, u * 1.2), msgC);
+    var labels = ["🃏 ひく", "✋ とめる", "✖2 倍にする"];
+    for (i = 0; i < 3; i++) {
+      var x = W * i / 3 + 6, y = H * 0.85, bw = W / 3 - 12, bh = H * 0.12;
+      g.globalAlpha = ph === "me" && (i < 2 || me.length === 2) ? 0.92 : 0.4; g.fillStyle = CFG.button; g.fillRect(x, y, bw, bh); g.globalAlpha = 1;
+      text(labels[i], x + bw / 2, y + bh / 2, fitSize(labels[i], u, bw - 8), "#fff");
+    }
+    if (state === "play") { text("めあて " + CFG.need + "　かけ " + bet, 12, 24 + u * 1.6, u * 0.8, "#fff", "left"); showCombo(streak); }
+  }
+};`,
+
+    escape: String.raw`// 部屋から出る（Issue #121。脱出ゲームの定番「調べる・道具を使う・暗号を入れる」）: 部屋の 3 か所（左・まん中・右）を タップして調べる。
+// どこかに 道具（CFG.tool）、どこかに 鍵のかかった箱（🔒）。道具を持って 箱を調べると あき、中の メモに 暗号（◀ ● ▶ の並び）が 書いてある。
+// メモを見つけたら、暗号の順に 左・まん中・右を タップして とびらに入れる（まちがえると ⏱ が CFG.penalty 秒へる）。のこりの 1 か所は ⏳（時間が ふえる）か 何もない。
+// 部屋ごとに 暗号が 1 つ長くなり、3 つめからは メモが 右から書いてある。CFG.rooms 部屋 出れば 勝ち
+var room = 0, spots = [], tool = false, code = [], input = [], ph = "look", msg = "", msgT = 0, openT = 0, lit = -1, litT = 0;
+var ARW = ["◀", "●", "▶"];
+function say(s) { msg = s; msgT = 1.6; }
+function shuffle(a) { for (var i = a.length - 1; i > 0; i--) { var j = rnd(i + 1), t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+function newRoom() {
+  room++; tool = false; code = []; input = []; ph = "look";
+  var order = shuffle([0, 1, 2]), names = shuffle(CFG.spots.slice()), i;
+  spots = [];
+  for (i = 0; i < 3; i++) spots.push({ ch: names[i], what: "none", done: false });
+  spots[order[0]].what = "tool"; spots[order[1]].what = "box"; spots[order[2]].what = Math.random() < 0.6 ? "time" : "none";
+  for (i = 0; i < CFG.codeLen + room - 1; i++) code.push(rnd(3));
+  say("部屋 " + room + " / " + CFG.rooms + "　しらべよう");
+}
+var game = {
+  start: function () { room = 0; msgT = 0; openT = 0; newRoom(); },
+  press: function (i) {
+    if (openT > 0) return;
+    lit = i; litT = 0.2;
+    if (ph === "code") {
+      input.push(i); tone(400 + i * 150, 0.08, "triangle", 0.15);
+      if (input[input.length - 1] !== code[input.length - 1]) { input = []; timeLeft -= CFG.penalty; ouch(LX[i], 0.5, 3); say("ちがう！ ⏱ -" + CFG.penalty); return; }
+      if (input.length === code.length) { score += 10; openT = 1.2; gotIt(0, 0.8, 4, "ひらいた！"); quake(unit() * 0.4, 0.2); }
+      return;
+    }
+    var s = spots[i];
+    if (s.what === "tool" && !s.done) { s.done = true; tool = true; gotIt(LX[i], 0.5, 2.4, CFG.tool + " 見つけた！"); say(CFG.tool + " を 手に入れた"); return; }
+    if (s.what === "box" && !s.done) {
+      if (!tool) { say("🔒 かぎが かかっている"); tone(200, 0.1, "square", 0.12); quake(unit() * 0.15, 0.1); return; }
+      s.done = true; gotIt(LX[i], 0.5, 2.4, "📜 メモ！"); say("メモの 暗号で とびらを あけよう"); ph = "code"; return;
+    }
+    if (s.what === "time" && !s.done) { s.done = true; timeLeft += 4; score += 2; gotIt(LX[i], 0.5, 2.4, "⏳ +4"); return; }
+    say(s.done ? "もう しらべた" : "何もない…"); s.done = true; sfx("tap");
+  },
+  update: function (dt) {
+    msgT -= dt; litT -= dt;
+    if (openT > 0) {
+      openT -= dt; dist += dt * 2;
+      if (openT <= 0) {
+        if (room >= CFG.rooms) { score += Math.ceil(timeLeft); finish(true, "（のこり ⏱ " + Math.ceil(timeLeft) + " が ボーナス）"); }
+        else newRoom();
+      }
+    }
+  },
+  timeUp: function () { finish(false, "（部屋 " + room + " / " + CFG.rooms + "）"); },
+  draw: function () {
+    drawWorld(0);
+    var u = unit(), i;
+    for (i = 0; i < 3; i++) {
+      var s = spots[i];
+      if (lit === i && litT > 0) ring(LX[i], 2.4, "rgba(255,255,200,0.5)", 0.5);
+      g.globalAlpha = s.done ? 0.45 : 1; sprite(s.ch, LX[i], 0, 2.4, 130); g.globalAlpha = 1;
+      if (s.what === "box" && !s.done) sprite("🔒", LX[i] + 0.35, 0.5, 2.3, 60);
+    }
+    if (openT > 0) { g.fillStyle = "rgba(255,255,230," + Math.min(0.9, 1.2 - openT) + ")"; g.fillRect(0, 0, W, H); }
+    if (state === "play") {
+      text("部屋 " + room + " / " + CFG.rooms, 12, 24 + u * 1.6, u * 0.85, "#fff", "left");
+      text("持ち物 " + (tool ? CFG.tool : "－"), W - 12, 24 + u * 3.4, u * 0.85, "#fff", "right");
+      if (ph === "code") {
+        var rev = room >= 3, shown = rev ? code.slice().reverse() : code, seq = "📜 " + shown.map(function (k) { return ARW[k]; }).join(" ");
+        var inp = input.map(function (k) { return ARW[k]; }).join(" ") + (input.length < code.length ? " _" : "");
+        g.fillStyle = "rgba(0,0,0,0.6)"; g.fillRect(W * 0.1, H * 0.16, W * 0.8, u * 5.2);
+        text(seq, W / 2, H * 0.16 + u * 1.1, fitSize(seq, u * 1.3, W * 0.74), "#fff3c4");
+        text(rev ? "（メモは 右から 書いてある）" : "この順に とびらへ 入れる", W / 2, H * 0.16 + u * 2.4, fitSize("（メモは 右から 書いてある）", u * 0.7, W * 0.74), "#fff3c4");
+        text(inp, W / 2, H * 0.16 + u * 3.9, u * 1.2, "#9be7ff");
+        for (i = 0; i < 3; i++) text(ARW[i], W * (i + 0.5) / 3, H * 0.9, u * 2, lit === i && litT > 0 ? "#ffe27a" : "#ffffff");
+      }
+      if (msgT > 0) text(msg, W / 2, ph === "code" ? H * 0.16 + u * 6.4 : H * 0.2, fitSize(msg, u), "#ffe27a");
+    }
+  }
 };`
   };
 
@@ -983,7 +1763,16 @@ var game = {
     shoot: { speed: 2.6, speedUp: 0.6, spawnEvery: 0.9, fireEvery: 0.35, shotSpeed: 16, lives: 3, scroll: 2, toughRate: 0.25, bossHp: 12, tripleSec: 5, spark: "#ffe27a" },
     timing: { speed: 6, every: 1, window: 1.1, need: 50, scroll: 3, fever: 10, double: 0.2 },
     duel: { myHp: 24, foeHp: 8, foeUp: 3, foeMin: 1, foeMax: 4, need: 3, button: "#3b4a8a", strongRate: 0.3, critZone: 0.22, needleSpeed: 2.6, bossHp: 8, spark: "#ffe27a" },
-    memory: { lives: 3, startLen: 2, showSec: 0.6, need: 5, glow: "#fff3a0", stepSec: 3, twist: 3 }
+    memory: { lives: 3, startLen: 2, showSec: 0.6, need: 5, glow: "#fff3a0", stepSec: 3, twist: 3 },
+    build: { speed: 1.5, foeHp: 3, hpUp: 1, cost: 5, startGold: 6, income: 1.2, fireEvery: 0.8, shotSpeed: 9, lives: 5, bossHp: 40, restSec: 2.2, spawnEvery: 1.1, scroll: 0.2, spark: "#ffe27a" },
+    explore: { lives: 3, need: 3, walkSec: 0.7, trapUp: 0.02, spark: "#ffe27a" },
+    stealth: { lives: 3, goal: 40, calm: 3.2, warnSec: 1.1, watchSec: 1.6, speed: 1.2, spawnEvery: 3.5, battery: 5 },
+    stack: { rows: 6, dropSec: 3.5, badRate: 0.08, wildRate: 0.06, need: 40, spark: "#ffe27a" },
+    fish: { lives: 3, waitSec: 2.5, biteSec: 0.7, reel: 0.08, pull: 0.12, need: 20 },
+    cook: { lives: 3, patience: 9, comeEvery: 2.6, vipRate: 0.12, cookSec: [2, 3, 1.5], burnSec: 4, prices: [3, 4, 2], tip: 3, need: 100 },
+    fight: { myHp: 20, foeHp: 14, foeUp: 4, bossHp: 10, need: 3, punch: 2, special: 10, gain: 0.15, guardSec: 0.5, tell: 0.9, blockRate: 0.2, grabRate: 0.3, foeDmg: 2, button: "#3b4a8a" },
+    cards: { chips: 10, bet: 2, need: 30, button: "#b45309", back: "#1e3a8a" },
+    escape: { rooms: 3, codeLen: 3, penalty: 3 }
   };
   const MOVES = (a, b, c) => [
     { icon: a[0], name: a[1], hit: 0.95, min: 2, max: 4 },
@@ -996,7 +1785,16 @@ var game = {
     shoot: "タップした列へ動く　同じ列をもう一度で すぐうつ",
     timing: "輪に重なったら その列をタップ　まん中ほど 高い点",
     duel: "下の 3 つから選ぶ　針が 黄色の帯で うつと 会心",
-    memory: "光った順をおぼえて 同じ順にタップ　ときどき ぎゃく順"
+    memory: "光った順をおぼえて 同じ順にタップ　ときどき ぎゃく順",
+    build: "道をタップで 塔を建てる　もう一度で 強くする",
+    explore: "進む道を タップ　手がかりを 読もう",
+    stealth: "まん中で 進む　左右で 明かり",
+    stack: "落とす列を タップ　3 つ並べて 消す",
+    fish: "列をタップで 投げる　！で合わせて 巻く",
+    cook: "台をタップで 作る　できたら もう一度で 出す",
+    fight: "左 ガード・まん中 パンチ・右 必殺",
+    cards: "左 ひく・まん中 とめる・右 倍にする",
+    escape: "左・まん中・右を しらべる　暗号は ◀ ● ▶"
   };
 
   // ジャンルごとの設定（core.js の GENRES と同じ 15 個。テストで確かめる）。
@@ -1007,45 +1805,45 @@ var game = {
     "スポーツ・レース": { kind: "dodge", title: "ハイウェイ レース", how: ["車をよけて ⛽ を集めよう"], scoreLabel: "⛽", winText: "ゴール！", loseText: "クラッシュ…", seconds: 30,
       sky: ["#4aa8ff", "#cfeaff"], ground: "#4f9a5b", road: "#3f3f46", line: "#fde047", side: "🌳", scene: "highway",bpm: 160, bgm: [262, 262, 392, 0, 349, 0, 330, 294, 262, 262, 440, 0, 392, 0, 349, 330],
       hero: "🏎️", bad: ["🚙", "🚌", "🚧"], good: ["⛽", "🏁"], power: "⭐", speed: 7, spawnEvery: 0.6 },
-    "アドベンチャー": { kind: "dodge", title: "ジャングル探検", how: ["🐍 をよけて 💎 を集めよう"], scoreLabel: "💎", winText: "遺跡に着いた！", loseText: "ひきかえそう…", seconds: 35,
+    "アドベンチャー": { kind: "explore", title: "ジャングル探検", how: ["👣 は安全・🦴 は危ない・✨ は宝のしるし", "かぎを 3 こ集めて 遺跡へ"], scoreLabel: "💎", winText: "遺跡に着いた！", loseText: "ひきかえそう…", seconds: 50,
       sky: ["#0f766e", "#a7f3d0"], ground: "#166534", road: "#a16207", line: "#fef3c7", side: "🌴", scene: "path",bpm: 120, bgm: [294, 0, 349, 0, 440, 0, 392, 349, 294, 0, 330, 0, 262, 0, 294, 0],
-      hero: "🤠", bad: ["🐍", "🕷️", "🪨"], good: ["💎", "🗝️", "🍌"], power: "🛡️", speed: 5, goodRate: 0.45 },
-    "ホラー": { kind: "dodge", title: "まよなかの廊下", how: ["👻 をよけて 🕯️ を集めよう"], scoreLabel: "🕯️", winText: "朝が来た！", loseText: "つかまった…", seconds: 30,
+      hero: "🤠", bad: ["🐍", "🕷️", "🪨"], good: ["💎", "👑", "🏺"], key: "🗝️", food: "🍌", map: "🗺️", gate: "🏛️" },
+    "ホラー": { kind: "stealth", title: "まよなかの廊下", how: ["👁 が見ている間は うごかない", "左右の 👻 は 明かりで 追いはらう"], scoreLabel: "🕯️", winText: "外へ出た！", loseText: "つかまった…", seconds: 45,
       sky: ["#05010d", "#2a1245"], ground: "#120a1c", road: "#2b2233", line: "#7c3aed", side: "🕯️", scene: "hall",bpm: 90, bgm: [220, 0, 0, 233, 0, 0, 220, 0, 208, 0, 0, 220, 0, 0, 165, 0],
-      hero: "🧒", bad: ["👻", "💀", "🦇"], good: ["🕯️", "🔦"], power: "📿", spark: "#c4b5fd", speed: 5.5, speedUp: 0.9 },
-    "落ちもの": { kind: "dodge", title: "フルーツ キャッチ", how: ["落ちてくる 🍎 を取ろう", "💣 は取らない"], scoreLabel: "🍎", winText: "大収穫！", loseText: "ばくはつ…", seconds: 30,
+      hero: "🧒", boss: "🧟", bad: ["👻", "💀", "🦇"], good: ["🔋", "🕯️"], light: "🔦" },
+    "落ちもの": { kind: "stack", title: "フルーツ つみ", how: ["同じフルーツを 3 つ並べて 消そう", "🌈 は なんにでもなる・💣 は じゃま"], scoreLabel: "🍎", winText: "大収穫！", loseText: "あふれた…", seconds: 50,
       sky: ["#7dd3fc", "#fef9c3"], ground: "#86efac", road: "#fde68a", line: "#f59e0b", side: "🌻", scene: "field",bpm: 140, bgm: [392, 0, 440, 392, 330, 0, 262, 0, 349, 0, 392, 349, 294, 0, 247, 0],
-      hero: "🧺", bad: ["💣"], good: ["🍎", "🍊", "🍇", "🍓"], power: "🌈", spark: "#fb7185", goodRate: 0.7, fall: 1, speed: 5, spawnEvery: 0.55 },
+      hero: "🧺", bad: ["💣"], good: ["🍎", "🍊", "🍇", "🍓"], wild: "🌈", spark: "#fb7185" },
     "シューティング": { kind: "shoot", title: "スター ディフェンダー", how: ["👾 を全部うちおとせ"], scoreLabel: "💥", winText: "地球を守った！", loseText: "突破された…", seconds: 30,
       sky: ["#020617", "#1e1b4b"], ground: "#0b1026", road: "#111a3a", line: "#38bdf8", side: "✨", scene: "space",bpm: 170, bgm: [440, 0, 440, 523, 0, 440, 392, 0, 349, 0, 349, 440, 0, 392, 330, 0],
       hero: "🚀", foes: ["👾", "☄️"], tough: ["🛸"], boss: "🐙", power: "🔋", shot: "🔹" },
-    "タワーディフェンス": { kind: "shoot", title: "お城をまもれ", how: ["敵の列に 大砲を向けよう"], scoreLabel: "🏆", winText: "守りきった！", loseText: "お城が落ちた…", seconds: 40,
+    "タワーディフェンス": { kind: "build", title: "お城をまもれ", how: ["光る道を タップして 塔を建てよう", "⚠ の道から 敵の波が来る"], scoreLabel: "🏆", winText: "守りきった！", loseText: "お城が落ちた…", seconds: 50,
       sky: ["#fbbf24", "#fde68a"], ground: "#65a30d", road: "#a8a29e", line: "#57534e", side: "🚩", scene: "castle",bpm: 110, bgm: [262, 0, 330, 0, 392, 0, 330, 0, 294, 0, 349, 0, 440, 0, 349, 0],
-      hero: "🏰", foes: ["🧟", "🐗"], tough: ["👹"], boss: "🐉", power: "🎁", shot: "⚫", speed: 1.8, speedUp: 0.5, spawnEvery: 1, fireEvery: 0.5, lives: 5, scroll: 0.3 },
+      hero: "🏰", tower: "🗼", foes: ["🧟", "🐗"], tough: "👹", boss: "🐉", shot: "⚫" },
     "音楽・リズム": { kind: "timing", title: "ビート ロード", how: ["音に合わせて タップ！"], scoreLabel: "🎵", winText: "フルコンボ級！", loseText: "もう一曲…", seconds: 30,
       sky: ["#4c1d95", "#f472b6"], ground: "#1e1b4b", road: "#312e81", line: "#f0abfc", side: "🔊", scene: "stage",bpm: 120, bgm: [392, 0, 494, 0, 587, 0, 494, 0, 440, 0, 523, 0, 659, 0, 523, 0],
       hero: "🎧", notes: ["🎵", "🎶", "🥁"], ring: "#f0abfc", need: 60 },
-    "釣り": { kind: "timing", title: "みなとの釣り名人", how: ["魚が輪に来たら その列をタップ"], scoreLabel: "🐟", winText: "大漁だ！", loseText: "ぼうず…", seconds: 30,
+    "釣り": { kind: "fish", title: "みなとの釣り名人", how: ["右ほど深くて 大物が いる", "張りの棒が 赤くなったら 手を止める"], scoreLabel: "🐟", winText: "大漁だ！", loseText: "ぼうず…", seconds: 50,
       sky: ["#38bdf8", "#e0f2fe"], ground: "#0369a1", road: "#0ea5e9", line: "#bae6fd", side: "⛵", scene: "sea",bpm: 100, bgm: [330, 0, 0, 392, 0, 0, 440, 0, 392, 0, 0, 330, 0, 0, 294, 0],
-      hero: "🎣", notes: ["🐟", "🐠", "🦑", "🐡"], ring: "#fef08a", speed: 4.5, every: 1.5, window: 1.2, need: 30, double: 0.1, scroll: 1 },
-    "シミュレーション": { kind: "timing", title: "らーめん屋 はんじょう記", how: ["客がカウンターに来たら", "その列をタップして 出そう"], scoreLabel: "🍜", winText: "大はんじょう！", loseText: "お客が帰った…", seconds: 40,
+      hero: "🎣", fish: [["🐟", 1, 1], ["🐠", 2, 1.2], ["🦑", 3, 1.5], ["🐡", 4, 1.8]], rare: ["🦈", 10, 2.4], float: "🔴" },
+    "シミュレーション": { kind: "cook", title: "らーめん屋 はんじょう記", how: ["台を タップして 作り、✨ で もう一度 タップして 出す", "客が 帰る前に 出そう"], scoreLabel: "💰", winText: "大はんじょう！", loseText: "お客が帰った…", seconds: 50,
       sky: ["#7c2d12", "#fdba74"], ground: "#78350f", road: "#b45309", line: "#fde68a", side: "🏮", scene: "shop", bpm: 105,bgm: [294, 0, 349, 392, 0, 349, 294, 0, 262, 0, 294, 349, 0, 294, 262, 0],
-      hero: "🍜", notes: ["🧑", "👩", "👴", "🧒"], ring: "#fde68a", speed: 4, every: 2, window: 1.2, need: 30, double: 0.1, scroll: 0.5 },
+      hero: "🧑‍🍳", stove: "♨️", dishes: ["🍜", "🥟", "🍚"], guests: ["🧑", "👩", "👴", "🧒"], vip: "🤵" },
     "RPG": { kind: "duel", title: "まものの塔", how: ["まものを 3 体たおせ（3 体目は ボス）"], scoreLabel: "⚔️", winText: "塔を制覇！", loseText: "ぜんめつ…", seconds: 60,
       sky: ["#1e293b", "#64748b"], ground: "#334155", road: "#475569", line: "#94a3b8", side: "🔥", scene: "dungeon", bpm: 130,bgm: [220, 0, 262, 330, 0, 262, 220, 0, 196, 0, 247, 294, 0, 247, 196, 0],
       hero: "🧙", foes: ["🟢", "🦇", "🐺"], boss: "🐉", moves: MOVES(["⚔️", "こうげき"], ["🔥", "まほう"], ["🧪", "かいふく"]) },
-    "格闘": { kind: "duel", title: "ストリート どうじょう", how: ["あいてを 3 人たおせ（3 人目は ボス）"], scoreLabel: "🥊", winText: "チャンピオン！", loseText: "ノックアウト…", seconds: 60,
+    "格闘": { kind: "fight", title: "ストリート どうじょう", how: ["👊 は ガード・✋ は パンチで止める", "ゲージが たまったら 💥 必殺"], scoreLabel: "🥊", winText: "チャンピオン！", loseText: "ノックアウト…", seconds: 60,
       sky: ["#b91c1c", "#fca5a5"], ground: "#7f1d1d", road: "#44403c", line: "#fecaca", side: "🏮", scene: "ring", bpm: 150,bgm: [196, 196, 0, 233, 0, 196, 262, 0, 196, 196, 0, 294, 0, 262, 233, 0],
-      hero: "🥋", foes: ["🤼", "🦍", "🤖"], boss: "👹", moves: MOVES(["👊", "パンチ"], ["🦵", "大わざ"], ["🧘", "いきを整える"]), button: "#9f1239" },
-    "テーブル・カード": { kind: "duel", title: "カード バトル", how: ["カードを 1 枚選んで 勝負", "3 人目は 王さま"], scoreLabel: "🃏", winText: "カードマスター！", loseText: "負けた…", seconds: 60,
+      hero: "🥋", foes: ["🤼", "🦍", "🤖"], boss: "👹", button: "#9f1239" },
+    "テーブル・カード": { kind: "cards", title: "テーブルの 21", how: ["合計を 21 に 近づけよう", "こえたら 負け・親は 17 まで ひく"], scoreLabel: "🪙", winText: "大もうけ！", loseText: "すっからかん…", seconds: 60,
       sky: ["#064e3b", "#10b981"], ground: "#065f46", road: "#047857", line: "#a7f3d0", side: "🎴", scene: "table",bpm: 115, bgm: [330, 0, 392, 0, 494, 0, 392, 0, 349, 0, 440, 0, 523, 0, 440, 0],
-      hero: "🧑", foes: ["🤡", "🎩"], boss: "👑", moves: MOVES(["🗡️", "剣のカード"], ["🎲", "賭けのカード"], ["💚", "回復のカード"]), button: "#b45309" },
+      hero: "🃏", dealer: "🤵", chip: "🪙" },
     "パズル": { kind: "memory", title: "ひかりの順番", how: ["5 回そろえたら クリア"], scoreLabel: "🧩", winText: "ひらめいた！", loseText: "こんがらがった…", seconds: 60,
       sky: ["#0c4a6e", "#7dd3fc"], ground: "#075985", road: "#0284c7", line: "#e0f2fe", side: "🔷", scene: "puzzle",bpm: 100, bgm: [262, 0, 0, 330, 0, 0, 392, 0, 330, 0, 0, 262, 0, 0, 196, 0],
       pads: ["🔴", "🟡", "🔵"] },
-    "脱出": { kind: "memory", title: "3 つのスイッチの部屋", how: ["合言葉の順にスイッチを押して", "とびらを 5 つ開けよう"], scoreLabel: "🚪", winText: "脱出成功！", loseText: "とじこめられた…", seconds: 60,
+    "脱出": { kind: "escape", title: "3 つの部屋", how: ["しらべて 道具と 暗号のメモを 見つけよう", "暗号の順に とびらへ 入れる"], scoreLabel: "🚪", winText: "脱出成功！", loseText: "とじこめられた…", seconds: 60,
       sky: ["#1c1917", "#57534e"], ground: "#292524", road: "#44403c", line: "#fbbf24", side: "🔒", scene: "room",bpm: 95, bgm: [196, 0, 0, 0, 233, 0, 0, 0, 196, 0, 0, 0, 175, 0, 0, 0],
-      pads: ["🗝️", "💡", "🔔"], glow: "#fbbf24" }
+      hero: "🕵️", spots: ["🖼️", "🪴", "📦", "🗄️", "🧸", "🕰️"], tool: "🔑" }
   };
 
   /** そのジャンルの設定（共通の初めの値と合わせたもの）。無いジャンルは null。 */
