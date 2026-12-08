@@ -5,7 +5,7 @@
   "use strict";
 
   // アプリのバージョン（#44 の返事）。sw.js の VERSION と同じ文字にする（テストで確かめる）。中身を変えたら両方を上げる。
-  const APP_VERSION = "crypto_lab_game-v43";
+  const APP_VERSION = "crypto_lab_game-v44";
   /** sw.js の中身から VERSION を読む。読めなければ null。 */
   function parseSwVersion(text) {
     const m = /const VERSION = "([^"]+)"/.exec(String(text || ""));
@@ -334,8 +334,9 @@
       n,
       at: o.at,
       model: o.model,
-      mode: o.mode === "new" ? "new" : "change",
-      from: o.mode === "new" ? null : o.from,
+      // import ＝ファイルから取り込んだ作品（#125）。AI は作っていないので、元の作品は無い
+      mode: o.mode === "new" ? "new" : o.mode === "import" ? "import" : "change",
+      from: o.mode === "new" || o.mode === "import" ? null : o.from,
       instruction: o.instruction,
       note: o.note || "",
       html: o.html
@@ -357,7 +358,46 @@
   /** 作り方の説明（履歴に出す）。 */
   function originLabel(v) {
     if (!v || v.n === 0) return "はじめから入っているゲーム";
+    if (v.mode === "import") return "ファイルから取り込んだ";
     return v.mode === "new" ? "新しいゲームとして作った" : "作品 " + v.from + " を作り変えた";
+  }
+
+  // ---- 作品をファイルで送る・取り込む（#125） ----
+  // 作品は 1 枚の HTML（外の住所を読まない）なので、そのままファイルにすれば、開くだけで遊べる。この app からはどこへも送らない
+  // （共有の画面かダウンロードでファイルを渡すだけ。メールに付けるのは人）。ファイルに入れるのはゲームの HTML と下の目印だけで、
+  // 指示の文・AI のメモ・モデル・日時・API キーは入れない。
+  const EXPORT_MARK = "<!-- ゲーム工房（Game Studio）の作品。このファイルをブラウザで開くと、そのまま遊べます。ゲーム工房の「さくひん」の「📥 取り込む」で読むと、自分の作品に足せます。 -->";
+
+  /** ファイルにする HTML（作品の HTML の後ろに目印のコメントを 1 つ）。 */
+  function exportHtml(v) {
+    const html = String((v && v.html) || "").split(EXPORT_MARK).join("").replace(/\s+$/, "");
+    return html + "\n" + EXPORT_MARK + "\n";
+  }
+
+  /** ファイルの名前（英数字だけ。メールや端末で化けないように）。 */
+  function exportFileName(v) {
+    const n = v && Number.isInteger(v.n) && v.n >= 0 ? v.n : 0;
+    return "game_studio_sakuhin_" + n + ".html";
+  }
+
+  /** HTML の <title> の中身（無ければ ""）。 */
+  function htmlTitle(html) {
+    const m = /<title[^>]*>([^<]{1,200})<\/title>/i.exec(String(html || ""));
+    return m ? m[1].replace(/\s+/g, " ").trim().slice(0, 60) : "";
+  }
+
+  /**
+   * 取り込むファイルの中身を確かめる。{ html, title } を返し、使えなければ断る。
+   * 目印のコメントは外す（作り変えるときに AI へ送らない・もう一度送るときに 2 つ付かない）。
+   */
+  function importCheck(text, fileName) {
+    if (typeof text !== "string") throw new Error("ファイルを読めませんでした");
+    const html = text.replace(/^﻿/, "").split(EXPORT_MARK).join("").trim();
+    if (!html) throw new Error("ファイルが空でした");
+    if (html.length > MAX_HTML) throw new Error("ファイルが大きすぎます（2 MB まで）");
+    if (html.indexOf("\u0000") >= 0 || !/<(html|body|script|canvas)[\s>]/i.test(html)) throw new Error("ゲームの HTML ファイルではないようです");
+    const base = String(fileName || "").replace(/^.*[\\/]/, "").replace(/\.html?$/i, "").trim().slice(0, 60);
+    return { html, title: htmlTitle(html) || base || "取り込んだゲーム" };
   }
 
   // ---- 作り変えの回数とロック（Issue #41） ----
@@ -496,6 +536,7 @@
     SYSTEM_BASE, FUN_MAX, FUN_HEAD, normFun, gameSystem, sampleSystem,
     SEARCH_MAX_USES, SEARCH_USD, WEB_SEARCH_TOOL, MAX_PAUSE, SEARCH_NOTE, searchOn, searchSystem, searchMaxCost, pauseMessages,
     modelLabel, validModel, validKey, userMessage, buildRequest, readText, splitReply, makeVersion, nextN, versionLabel, originLabel,
+    EXPORT_MARK, exportHtml, exportFileName, htmlTitle, importCheck,
     DEFAULT_LIMIT, DEFAULT_LOCK_MIN, validLimit, validLockMin, normLock, settleLock, lockInfo, countChange, quizCut, clock,
     PRICES, DEFAULT_BUDGET, validBudget, priceOf, costOf, maxCostOf, normSpend, addSpend, budgetInfo, usd
   };

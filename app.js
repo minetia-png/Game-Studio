@@ -144,7 +144,7 @@
 
   // ---- ゲーム開始 ----
   function modelText(v) {
-    return v.n === 0 ? "はじめから入っているゲーム" : C.modelLabel(v.model) + "が作った";
+    return v.n === 0 ? "はじめから入っているゲーム" : v.mode === "import" ? "ファイルから取り込んだ" : C.modelLabel(v.model) + "が作った";
   }
   // ゲームが動き出したかを確かめる（#38 の返事「うんこゲームが動かない」）。ゲームの頭にインラインの小さな script を足し、
   // 親へ知らせさせる。3 秒たっても来なければ、配ったサイトの CSP がインラインの script を止めている見込みとして知らせる。
@@ -700,11 +700,15 @@
       }
       li.appendChild(head);
       // 字を減らした（#47）: 作り方は ✏️（作り変えた）・✨（新しく作った）の絵、モデルは呼び名だけ。くわしくは title
-      const meta = el("div", "meta", v.n === 0 ? "🎁 はじめから" : (v.mode === "new" ? "✨ 新しく" : "✏️ 作品 " + v.from + " から") + " 🤖 " + shortModel(v.model));
-      meta.title = C.originLabel(v) + (v.n ? "・モデル: " + C.modelLabel(v.model) : "");
+      const imported = v.mode === "import";   // ファイルから取り込んだ作品（#125）。AI は作っていない
+      const meta = el("div", "meta", v.n === 0 ? "🎁 はじめから" : imported ? "📥 取り込んだ" : (v.mode === "new" ? "✨ 新しく" : "✏️ 作品 " + v.from + " から") + " 🤖 " + shortModel(v.model));
+      meta.title = C.originLabel(v) + (v.n && !imported ? "・モデル: " + C.modelLabel(v.model) : "");
       li.appendChild(meta);
       if (v.n === 0) {
         li.appendChild(el("p", "inst", "💩🏃 → 🚽"));
+      } else if (imported) {
+        li.appendChild(el("p", "inst", v.instruction));
+        if (v.note) li.appendChild(el("p", "note", v.note));
       } else {
         li.appendChild(lined("💬", "指示", el("p", "inst", v.instruction)));
         if (v.note) li.appendChild(lined("🤖", "AI のメモ", el("p", "note", v.note)));
@@ -713,10 +717,82 @@
       btn.title = "この作品で遊ぶ";
       btn.type = "button";
       btn.addEventListener("click", async () => { await setCurrent(v.n); show("play"); });
-      li.appendChild(btn);
+      const acts = el("div", "row itemActs");
+      acts.appendChild(btn);
+      // 📤 送る（#125）: この作品を 1 枚の HTML ファイルにして、共有の画面（メールなど）かダウンロードで渡す
+      const out = el("button", "", "📤 送る");
+      out.title = "この作品を 1 枚の HTML ファイルにする（メールなどで送れる。開くだけで遊べる）";
+      out.setAttribute("aria-label", "作品 " + v.n + " をファイルにして送る");
+      out.type = "button";
+      out.addEventListener("click", () => exportVersion(v));
+      acts.appendChild(out);
+      li.appendChild(acts);
       ol.appendChild(li);
     }
   }
+
+  // ---- 作品をファイルで送る・取り込む（#125） ----
+  // この app からはどこへも送らない。共有できる端末（iPhone など）は共有の画面を出し（そこでメールを選ぶのは人）、できなければダウンロード。
+  // ファイルに入るのはゲームの HTML だけ（指示の文・AI のメモ・API キーは入らない。core.js の exportHtml）。
+  // ファイルの作り方は、既存の部品（共有の画面かダウンロードでファイルを渡す）を元にした（2026-12-08）。
+  async function exportVersion(v) {
+    const msg = $("ioMsg");
+    $("ioError").textContent = "";
+    try {
+      if (typeof v.html !== "string" || !v.html) throw new Error("この作品の中身が読み込めていません");
+      const name = C.exportFileName(v);
+      const file = new File([C.exportHtml(v)], name, { type: "text/html" });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file], title: C.versionLabel(v) }); msg.textContent = "📤 共有の画面を出しました（メールなどを選んで送れます）"; return; }
+        catch (e) { if (e && e.name === "AbortError") { msg.textContent = "やめました"; return; } }
+      }
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(file);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+      msg.textContent = "📥 " + name + " を保存しました。メールに付けて送れます";
+    } catch (e) {
+      msg.textContent = "";
+      $("ioError").textContent = "ファイルにできませんでした: " + ((e && e.message) || e);
+    }
+    try { msg.scrollIntoView({ block: "nearest" }); } catch (e) { /* 何もしない */ }
+  }
+
+  // 📥 取り込む: 選んだ HTML ファイルを、新しい作品として足す（遊ぶ作品にもする）。ファイルはこの端末で読むだけで、どこへも送らない。
+  // 取り込んだゲームも、ほかの作品と同じ sandbox の枠（allow-same-origin なし）で動くので、API キーやほかの作品には触れない。
+  // AI に頼んでいないので、作り変えの回数（🔨）と予算（💰）には数えない。
+  $("importBtn").addEventListener("click", () => { $("importFile").value = ""; $("importFile").click(); });
+  $("importFile").addEventListener("change", async () => {
+    const f = $("importFile").files && $("importFile").files[0];
+    $("importFile").value = "";
+    if (!f) return;
+    const msg = $("ioMsg");
+    msg.textContent = "";
+    $("ioError").textContent = "";
+    try {
+      // 字にする前に大きさを見る（UTF-8 は 1 字が 3 バイトまで。大きなファイルを丸ごと読まない）
+      if (f.size > C.MAX_HTML * 3) throw new Error("ファイルが大きすぎます（2 MB まで）");
+      const got = C.importCheck(await f.text(), f.name);
+      if (!confirm("「" + got.title + "」を作品に足しますか？\n\n知っている人からもらったファイルだけを取り込んでください。ゲームの中で API キーやパスワードを聞かれても、入れないでください。")) { msg.textContent = "やめました"; return; }
+      if (busy) throw new Error("AI が作っている間は取り込めません。できあがってから、もう一度選んでください");
+      const v = C.makeVersion(C.nextN(versions), {
+        at: new Date().toISOString(), model: "", mode: "import", from: null,
+        instruction: "📥 " + got.title, note: "ファイルから取り込んだ作品（" + String(f.name || "").slice(0, 80) + "）", html: got.html
+      });
+      versions.push(v);
+      // この端末に保存できなくても（容量など）、開いている間は遊べる（AI が作ったときと同じ。#82）
+      let saveErr = null;
+      try { await putVersion(v); } catch (e) { saveErr = e; }
+      try { await setCurrent(v.n); } catch (e) { saveErr = saveErr || e; }
+      fillHistory();
+      msg.textContent = "✅ 作品 " + v.n + " として足しました。「▶ 遊ぶ」で遊べます";
+      if (saveErr) $("ioError").textContent = "⚠️ この端末に保存できませんでした（開いている間だけ遊べます）: " + String((saveErr && saveErr.message) || saveErr);
+    } catch (e) {
+      $("ioError").textContent = "取り込めませんでした: " + ((e && e.message) || e);
+    }
+  });
 
   // ---- 設定 ----
   // 設定は API キーと初期化だけ（#45 の返事）。モデルはゲーム変更で選ぶ（Issue #44）

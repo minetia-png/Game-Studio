@@ -97,6 +97,11 @@ button { min-width: 44px; }
 .history .inst { margin: 0; white-space: pre-wrap; line-height: 1.6; }
 .history .note { margin: 0; }
 .history button { margin-top: 8px; }
+/* 作品をファイルで送る・取り込む（#125） */
+.ioRow { margin: 4px 0 6px; }
+.ioRow .ioHint { flex: 1; min-width: 160px; }
+#ioMsg:empty, #ioError:empty { display: none; }
+#ioMsg, #ioError { margin: 0 0 8px; }
 
 /* ---- ロックの欄・10 問テスト・演出（Issue #41） ---- */
 .row.two .field { flex: 1; min-width: 140px; }
