@@ -5,7 +5,7 @@
   "use strict";
 
   // アプリのバージョン（#44 の返事）。sw.js の VERSION と同じ文字にする（テストで確かめる）。中身を変えたら両方を上げる。
-  const APP_VERSION = "crypto_lab_game-v46";
+  const APP_VERSION = "crypto_lab_game-v47";
   /** sw.js の中身から VERSION を読む。読めなければ null。 */
   function parseSwVersion(text) {
     const m = /const VERSION = "([^"]+)"/.exec(String(text || ""));
@@ -60,7 +60,7 @@
     // Issue #104: 遊んで気持ちよいゲームにするための作り方（ゲームの手ごたえ〔game feel・juice〕として広く知られた工夫）
     "遊んで気持ちよくするための作り方（新しく作るときは必ず、作り変えのときは壊さない範囲で）:",
     "- 作り: 状態は「始めの画面 → 遊ぶ → 終わり」。requestAnimationFrame で回し、こまの間の秒（dt、0.05 秒まで）で動かす。canvas は devicePixelRatio（2 まで）に合わせ、毎こま画面の大きさを確かめる。",
-    "- 遊びの芯を 1 つに決め（例: アクションなら 走る・跳ぶ・よける）、それを気持ちよくすることに集中する。操作は 1〜3 つまで。",
+    "- 遊びの芯を 1 つに決め（例: アクションなら 走る・跳ぶ・よける）、それを気持ちよくすることに集中する。操作は 1〜3 つまで（画面にボタンを描くと頼まれたときは、そのボタン）。",
     "- 音を付けるとき: Web Audio でその場で作る。" + AUDIO_HOW,
     "- 押したらすぐ反応する: どの操作にも、その場で音と見た目の返事を出す。跳ぶ・撃つは押した瞬間に動かし、着く少し前の押しも受ける（先行入力）。",
     "- 手ごたえ: 当たったら画面を少し揺らし、0.05〜0.1 秒だけ止め（ヒットストップ）、色を光らせ、粒を飛ばす。取ったら粒と「+1」を浮かべ、続けて取ると音を上げる（コンボ）。動きは少しなめらかに追いかけさせる（急に跳ばない）。",
@@ -120,7 +120,7 @@
   // ジャンルごとの遊びの芯と、画面の向き（Issue #121 の返事、2026-12-08）。サンプル（samples.js）の型と同じ仕組み。
   // 前は どのジャンルにも「透視投影・奥行き・カメラの動き」を頼んでいて、AI が全部書くと どれも「奥へ進んでいく」画面になった。
   const GENRE_PLAY = {
-    "アクション": "走る・跳ぶ・よける。画面は 横から か 奥へのびる道",
+    "アクション": "横から見た 1 対 1 の アクション（対戦格闘の形）。画面の下に ◀ ▶（押している間 歩く）と ジャンプ・パンチ・キック・必殺 のボタンを描いて、ボタンで動かす。上に 2 人の体力の棒、あいてと反対へ押すと ガード、わざの前の予告、コンボ、必殺のゲージ。画面は 横から",
     "RPG": "ターン制の戦い（こうげき・まほう・かいふくを選ぶ。あいては次の手を先に見せる）。画面は 正面から見た あいて",
     "シミュレーション": "お店をまわす（注文・同時に作る・待てる時間の棒・早いほどチップ）。画面は お店の中を 見わたす",
     "アドベンチャー": "探検（分かれ道や部屋を 手がかりを読んで選び、宝・かぎ・わなに会う）。画面は 先の道を見る",
@@ -193,6 +193,8 @@
     "- 調べた文を長く書き写さない。何を取り入れたかを、変えたことの説明の 1 行に短く書く。"
   ].join("\n");
   function searchOn(s) { return !!(s && s.webSearch === true); }
+  /** ジャンルのボタンで 一から作るか（#121 の返事）。既定は入（前に保存した設定に無いときも入）。false と決めたときだけ切。 */
+  function scratchOn(s) { return !(s && s.fromScratch === false); }
   /** 調べるときの前書き（元の前書きに SEARCH_NOTE を足す）。 */
   function searchSystem(system, search) { return search ? system + "\n" + SEARCH_NOTE : system; }
   /** 調べるときに足しうる、いちばん多いドル（検索の費用＋読んだ結果の入力）。 */
@@ -554,7 +556,7 @@
     SAMPLE_MAX_TOKENS, SYSTEM_SAMPLE, sampleInstruction, sampleMessage, applyEdits,
     TRIAL_MS, TRIAL_MAX_ERRORS, trialErrors, fixInstruction,
     SYSTEM_BASE, FUN_MAX, FUN_HEAD, normFun, gameSystem, sampleSystem,
-    SEARCH_MAX_USES, SEARCH_USD, WEB_SEARCH_TOOL, MAX_PAUSE, SEARCH_NOTE, searchOn, searchSystem, searchMaxCost, pauseMessages,
+    SEARCH_MAX_USES, SEARCH_USD, WEB_SEARCH_TOOL, MAX_PAUSE, SEARCH_NOTE, searchOn, scratchOn, searchSystem, searchMaxCost, pauseMessages,
     modelLabel, validModel, validKey, userMessage, buildRequest, readText, splitReply, makeVersion, nextN, versionLabel, originLabel,
     EXPORT_MARK, exportHtml, exportFileName, htmlTitle, importCheck,
     DEFAULT_LIMIT, DEFAULT_LOCK_MIN, validLimit, validLockMin, normLock, settleLock, lockInfo, countChange, quizCut, clock,

@@ -193,6 +193,23 @@ const SCENE_FNS = {   // 場面の名前 → 描き方（THEMES の scene で選
     g.fillStyle = CFG.road; scStrip(-1.5, 1.5, 12.7, 60);
     scMarks(s, 1.5, CFG.line, 2.1, 3);
   },
+  street: function (s) {   // 横から見た 街の試合場（遠くのビルと窓・ゆれる客・石の地面。#121 の返事）。地面の高さは H * 0.72
+    var gy = H * 0.72, i, w = W / 9;
+    g.fillStyle = CFG.sky[1]; g.fillRect(0, H * HOR, W, gy - H * HOR + 1);
+    for (i = 0; i < 10; i++) {   // 遠くのビル
+      var x = (i - 0.5) * w + Math.sin(s * 0.3) * 4, h = H * (0.18 + 0.22 * scR(i + 70));
+      g.fillStyle = CFG.ground; g.globalAlpha = 0.75; g.fillRect(x, gy - h, w * 0.92, h); g.globalAlpha = 1;
+      g.fillStyle = CFG.line;
+      for (var r = 0; r < 4; r++) for (var c = 0; c < 2; c++) if (scR(i * 9 + r * 2 + c) > 0.45) { g.globalAlpha = 0.5; g.fillRect(x + w * (0.18 + c * 0.4), gy - h + h * (0.1 + r * 0.2), w * 0.18, h * 0.08); }
+      g.globalAlpha = 1;
+    }
+    scCrowd("rgba(0,0,0,0.45)", gy - H * 0.005);
+    g.fillStyle = CFG.road; g.fillRect(0, gy, W, H - gy);
+    g.fillStyle = CFG.line; g.fillRect(0, gy, W, Math.max(2, H * 0.006));
+    g.strokeStyle = "rgba(0,0,0,0.25)"; g.lineWidth = 2;
+    for (i = 0; i <= 8; i++) { g.beginPath(); g.moveTo(i * W / 8, gy); g.lineTo(i * W / 8 + (i - 4) * W * 0.04, H); g.stroke(); }   // 石だたみの目地（手前へ広がる）
+    return 1;
+  },
   highway: function (s) {   // 高速道路（列の間の破線・白い端の線・ガードレール・雲）
     scClouds("☁️", 4); scHills(s, CFG.ground, 0.4, 0.015); scGround(CFG.ground);
     g.fillStyle = CFG.road; scStrip(-1.75, 1.75, -0.4, 60);
@@ -414,18 +431,22 @@ function press(i) {
   if (game.press) { game.press(i); return; }
   lane = Math.max(0, Math.min(2, i)); game.tap(lane);
 }
-function onDown(px, py) {
+function onDown(px, py, id) {
   if (px > W - 56 && py < 56) { toggleMute(); return; }
+  if (game.touch && state === "play") { game.touch(px, py, true, id); return; }   // 画面のボタンで動かす型（#121。押している間を受ける）
   press(px < W / 3 ? 0 : px < W * 2 / 3 ? 1 : 2);
 }
+function onUp(px, py, id) { if (game.touch && state === "play") game.touch(px, py, false, id); }
 var lastDown = 0;
-cv.addEventListener("pointerdown", function (e) { lastDown = Date.now(); safe(function () { onDown(e.clientX, e.clientY); }); });
+cv.addEventListener("pointerdown", function (e) { lastDown = Date.now(); safe(function () { onDown(e.clientX, e.clientY, e.pointerId); }); });
 cv.addEventListener("touchstart", function (e) {   // pointerdown が来ない端末のため
   if (Date.now() - lastDown < 500) return;
   lastDown = Date.now();
   var t = e.changedTouches[0];
-  safe(function () { onDown(t.clientX, t.clientY); });
+  safe(function () { onDown(t.clientX, t.clientY, t.identifier); });
 }, { passive: true });
+cv.addEventListener("pointerup", function (e) { safe(function () { onUp(e.clientX, e.clientY, e.pointerId); }); });
+cv.addEventListener("pointercancel", function (e) { safe(function () { onUp(e.clientX, e.clientY, e.pointerId); }); });
 cv.addEventListener("pointerup", unlock);
 cv.addEventListener("touchend", unlock, { passive: true });
 cv.addEventListener("click", unlock);
@@ -435,6 +456,7 @@ window.addEventListener("keydown", function (e) {
   var k = e.key;
   safe(function () {
     if (k === "m" || k === "M") toggleMute();
+    else if (state === "play" && game.key && game.key(k, true)) { /* その型が受けた */ }
     else if (k === "ArrowLeft") press(game.press ? 0 : lane - 1);   // game.press がある型は、左・まん中・右の場所で受ける
     else if (k === "ArrowRight") press(game.press ? 2 : lane + 1);
     else if (k === " " || k === "Enter" || k === "ArrowUp") press(game.press ? 1 : lane);
@@ -443,6 +465,7 @@ window.addEventListener("keydown", function (e) {
     unlock(); e.preventDefault();
   });
 });
+window.addEventListener("keyup", function (e) { safe(function () { if (game.key) game.key(e.key, false); }); });
 function hud() {
   var u = unit(), i;
   if (state === "play") {
@@ -972,6 +995,176 @@ var game = {
       text(hearts(lives), 12, 24 + u * 1.6, u, "#ff8a8a", "left");
       text("そろえた " + score + " / " + CFG.need, W - 12, 24 + u * 1.6, u * 0.8, "#fff", "right");
     }
+  }
+};`,
+
+    brawl: String.raw`// 横から見た 1 対 1 のアクション（Issue #121 の 2 つめの返事。対戦格闘の定番の形: 上に 2 人の体力の棒、下に 画面のボタン）。
+// 左下の ◀ ▶ を押している間 歩く。右下の ⤴ ジャンプ・👊 パンチ（はやい・近い）・🦵 キック（おそい・とどく）・💥 必殺（ゲージ満タンで 気の玉 CFG.ball）。
+// あいてと反対の向きを 押している間は ガード。あいては わざの前に ❗ を出す。続けて当てると コンボで 力が増える。当てる・防ぐと ゲージがたまる。
+// あいて（CFG.foes）を たおすと 次へ、CFG.need 人目は ボス（CFG.boss。気の玉 CFG.foeBall も うつ。ジャンプで よける）。PC は ← → 歩く・↑ か スペース ジャンプ・Z パンチ・X キック・C 必殺
+var P = null, F = null, balls = [], level = 0, meter = 0, hits = 0, hitsT = 0, best = 0, msg = "", msgT = 0, dieT = 0, held = { L: false, R: false }, touches = {};
+var MOVE = { P: { pre: 0.06, act: 0.12, rest: 0.14, reach: 0.8, dmg: 3 }, K: { pre: 0.14, act: 0.14, rest: 0.22, reach: 1.05, dmg: 5 } };
+var BTN = { L: "◀", R: "▶", J: "⤴", P: "👊", K: "🦵", S: "💥" };
+function GY() { return H * 0.72; }   // 地面の高さ（場面 street と同じ）
+function CS() { return Math.min(H * 0.17, W * 0.24); }   // 人の大きさ（px）
+function btn(id) {   // ボタンの場所。左下に ◀ ▶、右下に ⤴ 💥（上の段）と 👊 🦵（下の段）
+  var s = Math.min(W * 0.16, H * 0.11), y0 = H - s * 1.15;
+  if (id === "L") return { x: s * 0.2, y: y0, s: s };
+  if (id === "R") return { x: s * 1.3, y: y0, s: s };
+  var col = id === "J" || id === "P" ? 0 : 1, row = id === "J" || id === "S" ? 1 : 0;
+  return { x: W - s * 0.2 - (2 - col) * s * 1.1, y: y0 - row * s * 1.1, s: s };
+}
+function hitBtn(px, py) { for (var id in BTN) { var b = btn(id); if (px >= b.x && px <= b.x + b.s && py >= b.y && py <= b.y + b.s) return id; } return ""; }
+function fighter(ch, x) { return { ch: ch, x: x, y: 0, vy: 0, vx: 0, face: 1, hp: 1, max: 1, busy: 0, atk: null, guard: 0, flash: 0, wind: 0, think: 0.8, next: "P", wantBall: false, boss: false }; }
+function say(s) { msg = s; msgT = 1.2; }
+function newFoe() {
+  level++;
+  var boss = level >= CFG.need, hp = CFG.foeHp + (level - 1) * CFG.foeUp + (boss ? CFG.bossHp : 0);
+  F = fighter(boss && CFG.boss ? CFG.boss : CFG.foes[(level - 1) % CFG.foes.length], W * 0.75);
+  F.hp = F.max = hp; F.boss = boss; balls = [];
+  if (P) { P.x = W * 0.25; P.hp = Math.min(P.max, P.hp + P.max * 0.3); }
+  say(boss ? "ボスが あらわれた！" : "ラウンド " + level + "　ファイト！");
+}
+function spark(x, y, color, n) {   // 画面の上で 粒を飛ばす（y は 地面からの高さ）
+  var yy = GY() - y - CS() * 0.55, s = CS();
+  for (var i = 0; i < n; i++) { var a = Math.random() * 6.3, v = (0.5 + Math.random()) * s * 3; fx.push({ x: x, y: yy, vx: Math.cos(a) * v, vy: Math.sin(a) * v - s * 2, t: 0.4 + Math.random() * 0.3, c: color, s: s * 0.07 }); }
+}
+function pop2(label, x, y) { pops.push({ s: label, x: x, y: GY() - y - CS() * 1.1, t: 0.8, c: "#ffe27a" }); }
+function guarding(f, from) { return f.y <= 0 && f.busy <= 0 && (f === P ? (from.x > P.x ? held.L : held.R) : f.guard > 0); }
+function hurt(f, from, d, big) {
+  if (guarding(f, from)) { if (f === P) { meter = Math.min(1, meter + CFG.gain); say("ガード！"); } spark(f.x, f.y, "#9be7ff", 6); tone(900, 0.05, "square", 0.12); return; }
+  f.hp -= d; f.flash = 0.15; f.x += (f.x > from.x ? 1 : -1) * CS() * (big ? 0.8 : 0.3);
+  spark(f.x, f.y, big ? "#ffe27a" : "#ffffff", big ? 18 : 8); quake(unit() * (big ? 1 : 0.35), big ? 0.3 : 0.12); stopT = big ? 0.12 : 0.05;
+  if (f === F) { hits = hitsT > 0 ? hits + 1 : 1; hitsT = 0.8; best = Math.max(best, hits); meter = Math.min(1, meter + CFG.gain); score += d; pop2("-" + d, f.x, f.y); chime(hits); }
+  else { hits = 0; sfx("bad"); flashOn("rgba(255,40,40,0.3)", 0.15); }
+  if (F.hp <= 0 && dieT <= 0) { dieT = 1; score += 20; say((F.boss ? "ボスを " : "") + "K.O.！"); sfx("good"); if (level >= CFG.need) finish(true, "（コンボ最高 " + best + "）"); }
+  if (P.hp <= 0) finish(false, "（たおした " + (level - 1) + " / " + CFG.need + "）");
+}
+function attack(f, kind) {   // わざを出す（出だし → 当たる間 → もどり）
+  if (f.busy > 0 || f.hp <= 0) return false;
+  var m = MOVE[kind];
+  f.atk = { m: m, t: 0, hit: false }; f.busy = m.pre + m.act + m.rest;
+  return true;
+}
+function shoot(f) { balls.push({ x: f.x + f.face * CS() * 0.5, y: f.y + CS() * 0.35, dir: f.face, from: f, ch: f === P ? CFG.ball : CFG.foeBall }); tone(220, 0.3, "sawtooth", 0.2, 880); }
+function jump(f) { if (f.y <= 0 && f.busy <= 0) { f.vy = H * 1.25; sfx("jump"); } }
+function act(b) {
+  if (dieT > 0 || P.hp <= 0) return;
+  if (b === "J") jump(P);
+  else if (b === "P" || b === "K") { if (attack(P, b)) tone(b === "P" ? 500 : 350, 0.05, "square", 0.12); }
+  else if (b === "S") {
+    if (meter < 1) { say("ゲージが たりない"); sfx("tap"); }
+    else if (P.busy <= 0) { meter = 0; P.busy = 0.35; shoot(P); flashOn("rgba(255,230,120,0.35)", 0.2); }
+  }
+}
+function stepFighter(f, dt) {   // 重力と、わざの進み
+  f.flash -= dt; f.guard -= dt;
+  if (f.y > 0 || f.vy > 0) { f.vy -= H * 3.2 * dt; f.y += f.vy * dt; if (f.y <= 0) { f.y = 0; f.vy = 0; sfx("land"); } }
+  if (f.busy > 0) {
+    f.busy -= dt;
+    var a = f.atk, o = f === P ? F : P;
+    if (a) {
+      a.t += dt;
+      if (!a.hit && a.t >= a.m.pre && a.t <= a.m.pre + a.m.act && Math.abs(o.x - f.x) < CS() * a.m.reach && Math.abs(o.y - f.y) < CS() * 0.6 && o.hp > 0 && dieT <= 0) {
+        a.hit = true;
+        hurt(o, f, a.m.dmg + (f === P ? Math.floor(hits / 3) : Math.floor((level - 1) / 2) + (F.boss ? 1 : 0)), a.m === MOVE.K);
+      }
+    }
+    if (f.busy <= 0) f.atk = null;
+  }
+  f.x = Math.max(CS() * 0.4, Math.min(W - CS() * 0.4, f.x));
+}
+function think(dt) {   // あいての考え: 近づく・守る・❗ を出してから わざ。ボスは 離れると 気の玉
+  if (F.hp <= 0) return;
+  F.vx = 0;
+  if (F.wind > 0) { F.wind -= dt; if (F.wind <= 0) { if (F.wantBall) shoot(F); else attack(F, F.next); } return; }
+  if (F.busy > 0) return;
+  var d = Math.abs(P.x - F.x), sp = 1 + (level - 1) * 0.15;
+  if (d > CS() * 0.95) F.vx = (P.x > F.x ? 1 : -1) * W * 0.22 * sp;
+  F.think -= dt;
+  if (F.think > 0) return;
+  F.think = (0.35 + Math.random() * 0.5) / sp;
+  var r = Math.random();
+  if (F.boss && d > CS() * 1.6 && r < 0.35) { F.wantBall = true; F.wind = 0.5; say("❗ 気の玉 → ジャンプで よける"); return; }
+  if (d < CS() * 1.1) {
+    if (r < CFG.blockRate) F.guard = 0.7;
+    else { F.wantBall = false; F.next = r < 0.65 ? "P" : "K"; F.wind = CFG.tell / sp; }
+  }
+}
+function drawFighter(f, a) {
+  var cs = CS(), y = GY() - f.y, on = f.atk && f.atk.t >= f.atk.m.pre && f.atk.t <= f.atk.m.pre + f.atk.m.act, lean = on ? f.face * cs * 0.18 : 0;
+  g.fillStyle = "rgba(0,0,0,0.3)"; g.beginPath(); g.ellipse(f.x, GY(), cs * 0.35 * Math.max(0.4, 1 - f.y / (H * 0.4)), cs * 0.08, 0, 0, 6.3); g.fill();
+  g.globalAlpha = a * (f.flash > 0 && Math.floor(f.flash * 40) % 2 ? 0.4 : 1);
+  g.save(); g.translate(f.x + lean, y); g.scale(-f.face, 1);   // 絵文字を あいての向きに かえす
+  g.font = cs + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "alphabetic"; g.fillStyle = "#000"; g.fillText(f.ch, 0, 0);
+  g.restore(); g.globalAlpha = 1;
+  if (on) { g.font = (cs * 0.45) + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(f.atk.m === MOVE.K ? "🦵" : "👊", f.x + f.face * cs * 0.6, y - cs * (f.atk.m === MOVE.K ? 0.25 : 0.5)); }
+}
+function drawButtons() {
+  for (var id in BTN) {
+    var b = btn(id), on = (id === "L" && held.L) || (id === "R" && held.R), dim = id === "S" && meter < 1;
+    g.globalAlpha = dim ? 0.35 : on ? 0.95 : 0.7;
+    g.fillStyle = on ? CFG.line : "rgba(0,0,0,0.55)"; g.beginPath(); g.arc(b.x + b.s / 2, b.y + b.s / 2, b.s / 2, 0, 6.3); g.fill();
+    g.strokeStyle = "#ffffff"; g.lineWidth = 2; g.stroke();
+    g.globalAlpha = 1;
+    text(BTN[id], b.x + b.s / 2, b.y + b.s / 2, b.s * 0.45, "#fff");
+  }
+}
+var game = {
+  start: function () { level = 0; balls = []; meter = 0; hits = 0; hitsT = 0; best = 0; dieT = 0; msgT = 0; held = { L: false, R: false }; touches = {}; P = fighter(CFG.hero, W * 0.25); P.hp = P.max = CFG.myHp; newFoe(); },
+  touch: function (px, py, down, id) {   // 画面のボタン。◀ ▶ は 押している間だけ
+    if (!down) { for (var k in touches) if (touches[k] === id || id === undefined) { held[k] = false; delete touches[k]; } return; }
+    var b = hitBtn(px, py);
+    if (!b) return;
+    if (b === "L" || b === "R") { held[b] = true; touches[b] = id; return; }
+    act(b);
+  },
+  key: function (k, down) {
+    var map = { ArrowLeft: "L", ArrowRight: "R", ArrowUp: "J", " ": "J", z: "P", Z: "P", x: "K", X: "K", c: "S", C: "S" };
+    if (!Object.prototype.hasOwnProperty.call(map, k)) return false;
+    var b = map[k];
+    if (b === "L" || b === "R") held[b] = down;
+    else if (down) act(b);
+    return true;
+  },
+  update: function (dt) {
+    msgT -= dt; hitsT -= dt;
+    if (hitsT <= 0) hits = 0;
+    if (dieT > 0) { dieT -= dt; stepFighter(P, dt); if (dieT <= 0 && state === "play") newFoe(); return; }
+    if (P.busy <= 0) P.x += ((held.R ? 1 : 0) - (held.L ? 1 : 0)) * W * 0.42 * dt;
+    P.face = F.x >= P.x ? 1 : -1; F.face = -P.face;
+    think(dt);
+    F.x += F.vx * dt;
+    stepFighter(P, dt); stepFighter(F, dt);
+    if (state !== "play") return;
+    var gap = CS() * 0.5;   // 2 人は 重ならない
+    if (Math.abs(F.x - P.x) < gap) { var m = (F.x + P.x) / 2, sd = F.x >= P.x ? 1 : -1; F.x = m + sd * gap / 2; P.x = m - sd * gap / 2; }
+    for (var i = balls.length - 1; i >= 0; i--) {
+      var b = balls[i], o = b.from === P ? F : P;
+      b.x += b.dir * W * 0.6 * dt;
+      if (Math.abs(b.x - o.x) < CS() * 0.35 && Math.abs(b.y - (o.y + CS() * 0.35)) < CS() * 0.45 && o.hp > 0) { balls.splice(i, 1); hurt(o, b.from, b.from === P ? CFG.special : CFG.foeDmg + 3, true); if (state !== "play") return; }
+      else if (b.x < -50 || b.x > W + 50) balls.splice(i, 1);
+    }
+  },
+  timeUp: function () { finish(false, "時間切れ（たおした " + (level - 1) + " / " + CFG.need + "）"); },
+  draw: function () {
+    drawWorld(T * 0.2);
+    if (!P || !F) return;
+    var u = unit(), cs = CS(), gy = GY(), bw = W * 0.38, by = 24 + u * 1.2;
+    drawFighter(F, F.hp <= 0 ? Math.max(0, dieT) : 1);
+    drawFighter(P, 1);
+    balls.forEach(function (b) { g.font = (cs * 0.5) + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#000"; g.fillText(b.ch, b.x, gy - b.y); });
+    if (F.wind > 0) text("❗", F.x, gy - F.y - cs * 1.25, u * (1.6 + Math.abs(Math.sin(T * 20)) * 0.4), "#ff6b5e");
+    if (F.guard > 0) text("🛡", F.x - F.face * cs * 0.4, gy - cs * 0.6, u * 1.2, "#9be7ff");
+    if (guarding(P, F)) text("🛡", P.x + P.face * cs * 0.45, gy - P.y - cs * 0.5, u * 1.2, "#9be7ff");
+    bar(12, by, bw, u * 0.55, P.hp / P.max, "#5ed17a");   // 上に 2 人の体力の棒
+    bar(W - 12 - bw, by, bw, u * 0.55, F.hp / F.max, "#ff6b5e");
+    text(CFG.hero, 12, by + u * 1.2, u * 0.9, "#fff", "left");
+    text((F.boss ? "ボス " : "") + F.ch + " " + level + " / " + CFG.need, W - 12, by + u * 1.2, u * 0.8, "#fff", "right");
+    bar(12, by + u * 2, bw * 0.7, u * 0.3, meter, meter >= 1 ? "#ffe27a" : "#9b8cff");   // 必殺の ゲージ
+    if (msgT > 0) text(msg, W / 2, H * 0.3, fitSize(msg, u * (1.2 + msgT * 0.4)), "#ffe27a");
+    if (hits >= 2) text(hits + " HIT", W / 2, H * 0.38, u * (1 + Math.min(hits, 10) * 0.06), "#ffe27a");
+    if (state === "play") drawButtons();
   }
 };`,
 
@@ -1772,7 +1965,8 @@ var game = {
     cook: { lives: 3, patience: 9, comeEvery: 2.6, vipRate: 0.12, cookSec: [2, 3, 1.5], burnSec: 4, prices: [3, 4, 2], tip: 3, need: 100 },
     fight: { myHp: 20, foeHp: 14, foeUp: 4, bossHp: 10, need: 3, punch: 2, special: 10, gain: 0.15, guardSec: 0.5, tell: 0.9, blockRate: 0.2, grabRate: 0.3, foeDmg: 2, button: "#3b4a8a" },
     cards: { chips: 10, bet: 2, need: 30, button: "#b45309", back: "#1e3a8a" },
-    escape: { rooms: 3, codeLen: 3, penalty: 3 }
+    escape: { rooms: 3, codeLen: 3, penalty: 3 },
+    brawl: { myHp: 40, foeHp: 30, foeUp: 8, bossHp: 20, need: 3, gain: 0.12, special: 12, foeDmg: 3, tell: 0.45, blockRate: 0.2, spark: "#ffe27a" }
   };
   const MOVES = (a, b, c) => [
     { icon: a[0], name: a[1], hit: 0.95, min: 2, max: 4 },
@@ -1794,14 +1988,15 @@ var game = {
     cook: "台をタップで 作る　できたら もう一度で 出す",
     fight: "左 ガード・まん中 パンチ・右 必殺",
     cards: "左 ひく・まん中 とめる・右 倍にする",
-    escape: "左・まん中・右を しらべる　暗号は ◀ ● ▶"
+    escape: "左・まん中・右を しらべる　暗号は ◀ ● ▶",
+    brawl: "画面の ボタンで 動かす（PC は ← → ↑ Z X C）"
   };
 
   // ジャンルごとの設定（core.js の GENRES と同じ 15 個。テストで確かめる）。
   const THEMES = {
-    "アクション": { kind: "run", title: "ニンジャ ダッシュ", how: ["低い 🪵 は跳んで 🔥 は列を変えてよけよう", "⭐ を続けて取ると コンボ"], scoreLabel: "⭐", winText: "にげきった！", loseText: "やられた…", seconds: 30,
-      sky: ["#1b2a6b", "#f29f6b"], ground: "#3d5a3a", road: "#57534e", line: "#e7e5e4", side: "🎋", scene: "road",bpm: 150, bgm: [330, 0, 392, 440, 0, 392, 330, 294, 330, 0, 494, 440, 392, 0, 330, 0],
-      hero: "🥷", bad: ["🔥", "🗿", "💣"], low: ["🪵", "🪨"], good: ["⭐", "🍙"] },
+    "アクション": { kind: "brawl", title: "まちかど ファイト", how: ["左下で 歩く・右下で ジャンプ・パンチ・キック", "あいてと 反対へ 押すと ガード・❗ が見えたら 守る"], scoreLabel: "⭐", winText: "まちの チャンピオン！", loseText: "K.O.…", seconds: 60,
+      sky: ["#1b2a6b", "#f29f6b"], ground: "#3b3355", road: "#6b5e55", line: "#ffd36e", side: "🏮", scene: "street", bpm: 150, bgm: [330, 0, 392, 440, 0, 392, 330, 294, 330, 0, 494, 440, 392, 0, 330, 0],
+      hero: "🦸", foes: ["🥷", "🤼", "🧟"], boss: "🦹", ball: "🔵", foeBall: "🔥" },
     "スポーツ・レース": { kind: "dodge", title: "ハイウェイ レース", how: ["車をよけて ⛽ を集めよう"], scoreLabel: "⛽", winText: "ゴール！", loseText: "クラッシュ…", seconds: 30,
       sky: ["#4aa8ff", "#cfeaff"], ground: "#4f9a5b", road: "#3f3f46", line: "#fde047", side: "🌳", scene: "highway",bpm: 160, bgm: [262, 262, 392, 0, 349, 0, 330, 294, 262, 262, 440, 0, 392, 0, 349, 330],
       hero: "🏎️", bad: ["🚙", "🚌", "🚧"], good: ["⛽", "🏁"], power: "⭐", speed: 7, spawnEvery: 0.6 },

@@ -70,7 +70,7 @@
   }
 
   // ---- 状態 ----
-  const DEFAULT_SETTINGS = { apiKey: "", model: C.DEFAULT_MODEL, limit: C.DEFAULT_LIMIT, lockMin: C.DEFAULT_LOCK_MIN, budget: C.DEFAULT_BUDGET, webSearch: false };
+  const DEFAULT_SETTINGS = { apiKey: "", model: C.DEFAULT_MODEL, limit: C.DEFAULT_LIMIT, lockMin: C.DEFAULT_LOCK_MIN, budget: C.DEFAULT_BUDGET, webSearch: false, fromScratch: true };
   let settings = { ...DEFAULT_SETTINGS };
   let versions = [];
   let currentN = 0;
@@ -90,7 +90,8 @@
       limit: C.DEFAULT_LIMIT,
       lockMin: C.DEFAULT_LOCK_MIN,
       budget: C.DEFAULT_BUDGET,
-      webSearch: C.searchOn(s)   // 作る前に人気のゲームを調べる（#104 の返事。既定は切）
+      webSearch: C.searchOn(s),   // 作る前に人気のゲームを調べる（#104 の返事。既定は切）
+      fromScratch: C.scratchOn(s)   // ジャンルのボタンで 一から作る（#121 の返事。既定は入。切るとサンプルを書き換えて早く作る）
     };
     spend = C.normSpend(await kvGet("spend"));
     versions = await allVersions();
@@ -570,7 +571,8 @@
     $("askError").textContent = "";
     // ジャンルのボタンからで、そのジャンルのサンプルがあれば、サンプルを送って「書き換える所だけ」を返してもらう（#90。返事が短いので早い）
     const genre = genreAsk;
-    const sample = genre && S ? S.sampleHtml(genre) : null;
+    // 「一から作る」（#121 の返事。既定は入）のときは サンプルを使わず、ジャンルごとの遊びの芯と画面の向きを渡して 全部書いてもらう（サンプルの書き換えだと どれも似た画面になる）
+    const sample = genre && S && !settings.fromScratch ? S.sampleHtml(genre) : null;
     const instruction = sample ? C.sampleInstruction(genre) : $("instruction").value.trim();
     const mode = document.querySelector('input[name="mode"]:checked').value;
     if (!instruction) { $("askError").textContent = "💬 指示を書いてください"; $("instruction").focus(); return; }
@@ -802,6 +804,7 @@
     $("keyHint").textContent = settings.apiKey ? "✅ 保存済み 🔑 …" + settings.apiKey.slice(-4) : "";
     $("forgetKey").hidden = !settings.apiKey;
     $("webSearch").checked = C.searchOn(settings);
+    $("fromScratch").checked = C.scratchOn(settings);
     $("settingsMsg").textContent = memOnly ? "このブラウザでは、開いている間だけ覚えます。" : "";
     $("settingsError").textContent = "";
   }
@@ -827,6 +830,16 @@
     try {
       await kvPut("settings", settings);
       $("settingsMsg").textContent = settings.webSearch ? "✅ 🔎 作る前に調べます" : "✅ 🔎 調べずに作ります";
+    } catch (err) {
+      $("settingsError").textContent = "保存できませんでした: " + err;
+    }
+  });
+  // ジャンルのボタンで 一から作る（#121 の返事）: 押したらすぐ端末に保存する
+  $("fromScratch").addEventListener("change", async () => {
+    settings = { ...settings, fromScratch: $("fromScratch").checked };
+    try {
+      await kvPut("settings", settings);
+      $("settingsMsg").textContent = settings.fromScratch ? "✅ ✨ ジャンルのボタンは 一から作ります" : "✅ ⚡ ジャンルのボタンは サンプルから早く作ります";
     } catch (err) {
       $("settingsError").textContent = "保存できませんでした: " + err;
     }
