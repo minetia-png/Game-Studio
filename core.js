@@ -5,7 +5,7 @@
   "use strict";
 
   // アプリのバージョン（#44 の返事）。sw.js の VERSION と同じ文字にする（テストで確かめる）。中身を変えたら両方を上げる。
-  const APP_VERSION = "crypto_lab_game-v41";
+  const APP_VERSION = "crypto_lab_game-v42";
   /** sw.js の中身から VERSION を読む。読めなければ null。 */
   function parseSwVersion(text) {
     const m = /const VERSION = "([^"]+)"/.exec(String(text || ""));
@@ -129,8 +129,7 @@
   // かかる時間のほとんどは AI が書く量で決まるので、はじめから入れてあるサンプル（samples.js）を送り、
   // 「書き換える所だけ」を組で返してもらって、この端末でサンプルに当てはめる。返事が短いぶん早い。
   const SAMPLE_MAX_TOKENS = 3000;
-  const EDIT_OPEN = "<<<<<<< 元", EDIT_MID = "=======", EDIT_CLOSE = ">>>>>>> 新";
-  const SYSTEM_SAMPLE = [
+  const EDIT_OPEN = "<<<<<<< 元", EDIT_MID = "=======", EDIT_CLOSE = ">>>>>>> 新";  const SYSTEM_SAMPLE = [
     "あなたは、スマホのブラウザで遊ぶ 1 枚の HTML のゲームのサンプルを、少しだけ書き換えて別のゲームに仕上げる係です。早く返すことがいちばん大事です。",
     "HTML の全体は返さないでください。書き換える所だけを、次の形の組で返してください（8 組まで。書き換えたあとの行は合わせて 60 行まで）。",
     EDIT_OPEN,
@@ -140,9 +139,10 @@
     EDIT_CLOSE,
     "決まり:",
     "- 主に、始めのほうの「var CFG = { … }」の中の値（題名 title・遊び方の文 how・絵文字・色・速さ・数・BGM の音の並び bgm）を変えて、ジャンルに合う新しい題名と世界にする。値の名前と形（文字列・数・配列）は変えない。行の終わりの , を落とさない。",
+    "- 背景は「場面」の関数（var scene）がジャンルに合わせて描いている（#121）。場面の作りは変えず、色（sky・ground・road・line）と絵文字 side で新しい世界に合わせる。",
     "- 余裕があれば、「ゲームの決まり」のコードに小さな工夫を 1 つだけ足してよい（10 行まで）。関数と変数の名前・全体の作りは変えない。JavaScript として正しく動くことを必ず確かめる。",
     "- 手ごたえの部品は共通の部品にある（取ったとき gotIt(x, y, z, 文字)・当たったとき ouch(x, y, z)・粒 burst(x, y, z, 色, 数)・浮かぶ文字 pop(文字, x, y, z, 色)・揺れ quake(大きさ, 秒)・コンボの音 chime(数)・コンボの表示 showCombo(数)・地面の輪 ring(x, z, 色, 大きさ)）。工夫を足すときはこれを使い、同じ名前の変数や関数を新しく作らない。",
-    "- 3D の見た目（奥行きのある道）と Web Audio の音は残す。外の URL・通信・localStorage・alert は足さない。",
+    "- 3D の見た目（奥行きのある場面）と Web Audio の音は残す。外の URL・通信・localStorage・alert は足さない。",
     "- 画面の文は日本語。",
     "- 組の前に、何を変えたかを 2 行までで書く。ほかの説明は書かない。"
   ].join("\n");
