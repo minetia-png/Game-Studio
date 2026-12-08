@@ -5,7 +5,7 @@
   "use strict";
 
   // アプリのバージョン（#44 の返事）。sw.js の VERSION と同じ文字にする（テストで確かめる）。中身を変えたら両方を上げる。
-  const APP_VERSION = "crypto_lab_game-v45";
+  const APP_VERSION = "crypto_lab_game-v46";
   /** sw.js の中身から VERSION を読む。読めなければ null。 */
   function parseSwVersion(text) {
     const m = /const VERSION = "([^"]+)"/.exec(String(text || ""));
@@ -117,12 +117,32 @@
     }
     return a.slice(0, Math.max(0, Math.min(n, a.length)));
   }
+  // ジャンルごとの遊びの芯と、画面の向き（Issue #121 の返事、2026-12-08）。サンプル（samples.js）の型と同じ仕組み。
+  // 前は どのジャンルにも「透視投影・奥行き・カメラの動き」を頼んでいて、AI が全部書くと どれも「奥へ進んでいく」画面になった。
+  const GENRE_PLAY = {
+    "アクション": "走る・跳ぶ・よける。画面は 横から か 奥へのびる道",
+    "RPG": "ターン制の戦い（こうげき・まほう・かいふくを選ぶ。あいては次の手を先に見せる）。画面は 正面から見た あいて",
+    "シミュレーション": "お店をまわす（注文・同時に作る・待てる時間の棒・早いほどチップ）。画面は お店の中を 見わたす",
+    "アドベンチャー": "探検（分かれ道や部屋を 手がかりを読んで選び、宝・かぎ・わなに会う）。画面は 先の道を見る",
+    "シューティング": "敵の波を うち落とす（自分を動かし、かたい敵とボス）。画面は 上か奥から 敵が来る",
+    "パズル": "盤の上で考える（並べる・そろえる・順番をおぼえる）。画面は 盤を 正面か上から",
+    "スポーツ・レース": "走って よけて 追いぬく。画面は 奥へのびるコース",
+    "音楽・リズム": "流れてくる印を 拍に合わせてタップ（判定・コンボ）。画面は 光る道か 舞台",
+    "テーブル・カード": "トランプなどの台の遊び（手札を見て ひく・とめる などを選ぶ）。画面は 机の上を 見下ろす",
+    "落ちもの": "落ちてくる物を 盤に積み、そろえて消す・連鎖。画面は 盤を 正面から",
+    "タワーディフェンス": "道に塔を置いて強くし、波で来る敵から守る（お金・波の予告）。画面は 上か 斜め上から見た 地図",
+    "格闘": "1 対 1 の読み合い（ガード・こうげき・つかみ・必殺のゲージ）。画面は 横か正面から見た 2 人",
+    "ホラー": "見つからずに進む（気配のあと 見ている間は動かない・明かりで追いはらう）。画面は 暗い廊下や部屋",
+    "脱出": "部屋を調べて 道具と暗号を見つけ、とびらをあける。画面は 部屋を 見わたす",
+    "釣り": "投げる・合わせる・糸の張りを見て巻く。画面は 水面と 釣り場"
+  };
   /** ジャンルのボタンで送る指示（新しく作る）。GENRES に無いジャンルは null。 */
   function genreInstruction(genre) {
     if (!GENRES.includes(genre)) return null;
-    return "ジャンル「" + genre + "」のゲームを新しく 1 つ作ってください。題名・主人公・遊び方は自由に決めてよい。\n" +
-      "- そのジャンルで長く遊ばれてきたゲームに共通する遊びの芯を 1 つ選び、手ごたえ（音・揺れ・粒・コンボ）を付けて気持ちよくする。\n" +
-      "- 3D で描く。外のライブラリ（three.js など）は読めないので、WebGL か canvas に透視投影で自分で描く。奥行きが分かるように、影・遠近・カメラの動きを付ける。\n" +
+    return "ジャンル「" + genre + "」のゲームを新しく 1 つ作ってください。題名・主人公・世界は自由に決めてよい。\n" +
+      "- 遊びの芯: " + GENRE_PLAY[genre] + "。そのジャンルで人気のゲームに共通するこの仕組みを芯にし、手ごたえ（音・揺れ・粒・コンボ）を付けて気持ちよくする。\n" +
+      "- 見た目は、上に書いた そのジャンルに合う向きで描く。ほかのジャンルと同じ「奥へ進んでいく」画面にしない（奥へ進むのは そう書いたジャンルだけ）。" +
+      "立体感（影・重なり・少しの遠近）のある 3D 風にする。外のライブラリ（three.js など）は読めないので、canvas か WebGL に自分で描く。\n" +
       "- 音を付ける。BGM と効果音を Web Audio でその場で作る（音のファイルは使わない）。音は最初のタップのあとに鳴らし始め、画面の隅の 🔊 で消す・戻すができるようにする。" + AUDIO_HOW + "\n" +
       "- 始めの画面に題名と遊び方を短く出し、タップで始める。";
   }
@@ -530,7 +550,7 @@
     ENDPOINT, MAX_HTML, MAX_TOKENS, MAX_INSTRUCTION, DEFAULT_MODEL, MODELS, CREW, SYSTEM,
     MAX_RESEND, shouldResend, LOST_MESSAGE,
     MAX_CONTINUE, CONTINUE_PROMPT, CUT_MESSAGE, readReply, continueMessages, joinContinuation,
-    GENRES, pickGenres, genreInstruction,
+    GENRES, GENRE_PLAY, pickGenres, genreInstruction,
     SAMPLE_MAX_TOKENS, SYSTEM_SAMPLE, sampleInstruction, sampleMessage, applyEdits,
     TRIAL_MS, TRIAL_MAX_ERRORS, trialErrors, fixInstruction,
     SYSTEM_BASE, FUN_MAX, FUN_HEAD, normFun, gameSystem, sampleSystem,
