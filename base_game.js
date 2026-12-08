@@ -28,7 +28,7 @@
 <canvas id="c"></canvas>
 <div id="menu">
   <button type="button" id="start">▶ スタート</button>
-  <div id="ai"><div>🤖 AI に作ってもらう（3D・音つき）</div><div class="row" id="aiRow"></div><div id="aiMsg"></div></div>
+  <div id="ai"><div>🤖 AI に作ってもらう（音つき）</div><div class="row" id="aiRow"></div><div id="aiMsg"></div></div>
 </div>
 <div id="err"></div>
 <script>
@@ -260,7 +260,7 @@
       var b = document.createElement("button");
       b.type = "button";
       b.textContent = name;
-      b.setAttribute("aria-label", "AI に「" + name + "」の 3D のゲームを作ってもらう");
+      b.setAttribute("aria-label", "AI に「" + name + "」のゲームを作ってもらう");
       b.addEventListener("click", function () {
         document.getElementById("aiMsg").textContent = "🤖 「" + name + "」を頼みます…";
         try { window.parent.postMessage({ clAiGenre: name }, "*"); } catch (err) { showErr(err); }

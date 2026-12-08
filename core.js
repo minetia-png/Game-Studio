@@ -5,7 +5,7 @@
   "use strict";
 
   // アプリのバージョン（#44 の返事）。sw.js の VERSION と同じ文字にする（テストで確かめる）。中身を変えたら両方を上げる。
-  const APP_VERSION = "crypto_lab_game-v47";
+  const APP_VERSION = "crypto_lab_game-v48";
   /** sw.js の中身から VERSION を読む。読めなければ null。 */
   function parseSwVersion(text) {
     const m = /const VERSION = "([^"]+)"/.exec(String(text || ""));
@@ -142,7 +142,9 @@
     return "ジャンル「" + genre + "」のゲームを新しく 1 つ作ってください。題名・主人公・世界は自由に決めてよい。\n" +
       "- 遊びの芯: " + GENRE_PLAY[genre] + "。そのジャンルで人気のゲームに共通するこの仕組みを芯にし、手ごたえ（音・揺れ・粒・コンボ）を付けて気持ちよくする。\n" +
       "- 見た目は、上に書いた そのジャンルに合う向きで描く。ほかのジャンルと同じ「奥へ進んでいく」画面にしない（奥へ進むのは そう書いたジャンルだけ）。" +
-      "立体感（影・重なり・少しの遠近）のある 3D 風にする。外のライブラリ（three.js など）は読めないので、canvas か WebGL に自分で描く。\n" +
+      "絵は canvas の 2D で、平らでよい（WebGL は使わない。奥へのびる画面も 2D の大きさの違いで描く）。\n" +
+      // Issue #137: 一から作るときに 終わらない・長い。待ちのほとんどは AI が書く量なので、条件を減らして短く書いてもらう
+      "- 早く返すことを大事にする。遊びの芯 1 つに絞り、HTML 全体で 300 行ほどまでの短いコードにする（凝った演出・面・設定の画面は足さない）。\n" +
       "- 音を付ける。BGM と効果音を Web Audio でその場で作る（音のファイルは使わない）。音は最初のタップのあとに鳴らし始め、画面の隅の 🔊 で消す・戻すができるようにする。" + AUDIO_HOW + "\n" +
       "- 始めの画面に題名と遊び方を短く出し、タップで始める。";
   }
@@ -165,7 +167,7 @@
     "- 背景は「場面」の関数（var scene）がジャンルに合わせて描いている（#121）。場面の作りは変えず、色（sky・ground・road・line）と絵文字 side で新しい世界に合わせる。",
     "- 余裕があれば、「ゲームの決まり」のコードに小さな工夫を 1 つだけ足してよい（10 行まで）。関数と変数の名前・全体の作りは変えない。JavaScript として正しく動くことを必ず確かめる。",
     "- 手ごたえの部品は共通の部品にある（取ったとき gotIt(x, y, z, 文字)・当たったとき ouch(x, y, z)・粒 burst(x, y, z, 色, 数)・浮かぶ文字 pop(文字, x, y, z, 色)・揺れ quake(大きさ, 秒)・コンボの音 chime(数)・コンボの表示 showCombo(数)・地面の輪 ring(x, z, 色, 大きさ)）。工夫を足すときはこれを使い、同じ名前の変数や関数を新しく作らない。",
-    "- 3D の見た目（奥行きのある場面）と Web Audio の音は残す。外の URL・通信・localStorage・alert は足さない。",
+    "- 場面の見た目と Web Audio の音は残す。外の URL・通信・localStorage・alert は足さない。",
     "- 画面の文は日本語。",
     "- 組の前に、何を変えたかを 2 行までで書く。ほかの説明は書かない。"
   ].join("\n");
@@ -175,7 +177,7 @@
   function sampleInstruction(genre) {
     if (!GENRES.includes(genre)) return null;
     return "ジャンル「" + genre + "」のサンプルのゲームを、少しだけ書き換えて別のゲームにしてください。\n" +
-      "題名と世界（絵文字・色・文・BGM）を新しくし、手ごたえ（速さ・数）を少し変える。3D の見た目と Web Audio の音は残す。";
+      "題名と世界（絵文字・色・文・BGM）を新しくし、手ごたえ（速さ・数）を少し変える。場面の見た目と Web Audio の音は残す。";
   }
   // ---- 作る前に人気のゲームを調べる（Issue #104 の返事、2026-12-06） ----
   // Anthropic の API のウェブ検索（web_search）を使う。検索は Anthropic のサーバーが行うので、この端末の送り先は今と同じ（api.anthropic.com だけ）。
@@ -193,8 +195,11 @@
     "- 調べた文を長く書き写さない。何を取り入れたかを、変えたことの説明の 1 行に短く書く。"
   ].join("\n");
   function searchOn(s) { return !!(s && s.webSearch === true); }
-  /** ジャンルのボタンで 一から作るか（#121 の返事）。既定は入（前に保存した設定に無いときも入）。false と決めたときだけ切。 */
-  function scratchOn(s) { return !(s && s.fromScratch === false); }
+  /**
+   * ジャンルのボタンで 一から作るか（#121 の返事で足した）。Issue #137「処理が終わらない」で既定を切に戻した（サンプルから早く作る）。
+   * 前の版は fromScratch: true を設定に保存していたので、名前を genreScratch に替え、true と決めたときだけ入にする。
+   */
+  function scratchOn(s) { return !!(s && s.genreScratch === true); }
   /** 調べるときの前書き（元の前書きに SEARCH_NOTE を足す）。 */
   function searchSystem(system, search) { return search ? system + "\n" + SEARCH_NOTE : system; }
   /** 調べるときに足しうる、いちばん多いドル（検索の費用＋読んだ結果の入力）。 */

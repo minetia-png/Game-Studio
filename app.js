@@ -70,7 +70,7 @@
   }
 
   // ---- 状態 ----
-  const DEFAULT_SETTINGS = { apiKey: "", model: C.DEFAULT_MODEL, limit: C.DEFAULT_LIMIT, lockMin: C.DEFAULT_LOCK_MIN, budget: C.DEFAULT_BUDGET, webSearch: false, fromScratch: true };
+  const DEFAULT_SETTINGS = { apiKey: "", model: C.DEFAULT_MODEL, limit: C.DEFAULT_LIMIT, lockMin: C.DEFAULT_LOCK_MIN, budget: C.DEFAULT_BUDGET, webSearch: false, genreScratch: false };
   let settings = { ...DEFAULT_SETTINGS };
   let versions = [];
   let currentN = 0;
@@ -91,7 +91,7 @@
       lockMin: C.DEFAULT_LOCK_MIN,
       budget: C.DEFAULT_BUDGET,
       webSearch: C.searchOn(s),   // 作る前に人気のゲームを調べる（#104 の返事。既定は切）
-      fromScratch: C.scratchOn(s)   // ジャンルのボタンで 一から作る（#121 の返事。既定は入。切るとサンプルを書き換えて早く作る）
+      genreScratch: C.scratchOn(s)   // ジャンルのボタンで 一から作る（#121 の返事）。#137 から既定は切（サンプルを書き換えて早く作る）
     };
     spend = C.normSpend(await kvGet("spend"));
     versions = await allVersions();
@@ -571,8 +571,8 @@
     $("askError").textContent = "";
     // ジャンルのボタンからで、そのジャンルのサンプルがあれば、サンプルを送って「書き換える所だけ」を返してもらう（#90。返事が短いので早い）
     const genre = genreAsk;
-    // 「一から作る」（#121 の返事。既定は入）のときは サンプルを使わず、ジャンルごとの遊びの芯と画面の向きを渡して 全部書いてもらう（サンプルの書き換えだと どれも似た画面になる）
-    const sample = genre && S && !settings.fromScratch ? S.sampleHtml(genre) : null;
+    // 「一から作る」（#121 の返事。#137 から既定は切）を入れたときだけ サンプルを使わず、ジャンルごとの遊びの芯と画面の向きを渡して 全部書いてもらう（違う画面になるが、1〜3 分かかる）
+    const sample = genre && S && !settings.genreScratch ? S.sampleHtml(genre) : null;
     const instruction = sample ? C.sampleInstruction(genre) : $("instruction").value.trim();
     const mode = document.querySelector('input[name="mode"]:checked').value;
     if (!instruction) { $("askError").textContent = "💬 指示を書いてください"; $("instruction").focus(); return; }
@@ -605,7 +605,7 @@
       making.tick(Math.round((Date.now() - started) / 1000), step, resent);
     }, 1000);
     // 何を作っているかをカードの上に（#72 の返事）。ジャンルのボタンからなら、そのジャンル
-    making.begin(genre ? "🎮 「" + genre + "」の 3D ゲーム"
+    making.begin(genre ? "🎮 「" + genre + "」のゲーム"
       : mode === "new" ? "✨ 新しいゲーム" : "✏️ 作品 " + current().n + " を作り変え", !!sample, search);
     $("status").title = "AI が作っています。数分かかることがあります。この画面のまま待ってください（ほかのアプリへ切り替えて通信が切れたら、戻ったときに送り直します 🔁）";
     $("status").textContent = "🚀…";
@@ -836,10 +836,10 @@
   });
   // ジャンルのボタンで 一から作る（#121 の返事）: 押したらすぐ端末に保存する
   $("fromScratch").addEventListener("change", async () => {
-    settings = { ...settings, fromScratch: $("fromScratch").checked };
+    settings = { ...settings, genreScratch: $("fromScratch").checked };
     try {
       await kvPut("settings", settings);
-      $("settingsMsg").textContent = settings.fromScratch ? "✅ ✨ ジャンルのボタンは 一から作ります" : "✅ ⚡ ジャンルのボタンは サンプルから早く作ります";
+      $("settingsMsg").textContent = settings.genreScratch ? "✅ ✨ ジャンルのボタンは 一から作ります" : "✅ ⚡ ジャンルのボタンは サンプルから早く作ります";
     } catch (err) {
       $("settingsError").textContent = "保存できませんでした: " + err;
     }
