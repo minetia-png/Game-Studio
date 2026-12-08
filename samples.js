@@ -320,6 +320,11 @@ const SCENE_FNS = {   // 場面の名前 → 描き方（THEMES の scene で選
       g.closePath(); g.stroke();
     }
     g.globalAlpha = 1;
+  },
+  mirror: function () {   // カメラの部屋（升目の床・上からのライト）。カメラが映ると その上に 自分の姿が重なる（#138）
+    scGround(CFG.ground); scTiles(0, 2.4, 6, CFG.road, CFG.ground);
+    scBeams(CFG.line, 3, 0.2);
+    return 1;
   }
 };
   /* eslint-enable no-unused-vars, no-undef */
@@ -1946,6 +1951,150 @@ var game = {
       if (msgT > 0) text(msg, W / 2, ph === "code" ? H * 0.16 + u * 6.4 : H * 0.2, fitSize(msg, u), "#ffe27a");
     }
   }
+};`,
+
+    camera: String.raw`// カメラで体を動かす（Issue #138）: 前のカメラの映像を 左右反転して うすく出し、前のこまとの差で「動いた所」を見つける。
+// 画面に出る CFG.good の上で 手を動かすと さわったことになり、続けてさわると コンボ。CFG.bad（💣）に さわると ❤ が減る。ときどき CFG.gold（5 点）。
+// カメラは 始めのタップのあとに頼む（使えない・断られたときは 指のタッチで遊ぶ）。映像は この画面の中だけで使い、どこへも送らない・残さない。
+// 的は 出てから CFG.life 秒で消え（まわりの輪が 残りの時間）、取りのがすと コンボが切れる。時間まで に CFG.need 点で 勝ち
+var objs = [], lives = 0, spawnT = 0, combo = 0, best = 0, hurtT = 0;
+var vid = null, camTried = false, camMsg = "", small = null, sg = null, MW = 24, MH = 0, prev = null, moved = null, movedN = 0;
+function camOff(why) { camMsg = why || "カメラが 使えないので 指で タッチ"; vid = null; }
+function startCam() {   // 始めのタップのあとに 1 度だけ。前のカメラ・小さめの映像で頼む
+  camTried = true;
+  var md = typeof navigator !== "undefined" && navigator.mediaDevices;
+  if (!md || !md.getUserMedia) { camOff(); return; }
+  camMsg = "カメラを 待っています…";
+  try {
+    md.getUserMedia({ video: { facingMode: "user", width: { ideal: 320 }, height: { ideal: 240 } }, audio: false }).then(function (s) {
+      var v = document.createElement("video");
+      v.muted = true; v.playsInline = true; v.setAttribute("playsinline", ""); v.srcObject = s;
+      var p = v.play(); if (p && p.catch) p.catch(function () {});
+      vid = v; camMsg = "";
+    }, function () { camOff(); });
+  } catch (e) { camOff(); }
+}
+function camReady() { return !!(vid && vid.readyState >= 2 && vid.videoWidth); }
+function cover(ctx, w, h) {   // 映像を 画面を覆う大きさで 左右反転して描く（鏡のように）
+  var vw = vid.videoWidth, vh = vid.videoHeight, s = Math.max(w / vw, h / vh), dw = vw * s, dh = vh * s;
+  ctx.save(); ctx.translate(w, 0); ctx.scale(-1, 1); ctx.drawImage(vid, (w - dw) / 2, (h - dh) / 2, dw, dh); ctx.restore();
+}
+function sense() {   // 小さく縮めた映像の 明るさを前のこまと比べ、CFG.sense より変わった升を moved に 1 とする
+  if (!camReady()) { movedN = 0; return; }
+  var mh = Math.max(8, Math.round(MW * H / W)), i;
+  if (!small || mh !== MH) {
+    MH = mh; small = document.createElement("canvas"); small.width = MW; small.height = MH;
+    sg = small.getContext("2d"); prev = null; moved = new Array(MW * MH);
+  }
+  cover(sg, MW, MH);
+  var d = sg.getImageData(0, 0, MW, MH).data, cur = new Array(MW * MH);
+  movedN = 0;
+  for (i = 0; i < MW * MH; i++) {
+    cur[i] = d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11;
+    moved[i] = prev && Math.abs(cur[i] - prev[i]) > CFG.sense ? 1 : 0;
+    movedN += moved[i];
+  }
+  if (movedN > MW * MH * 0.5) { for (i = 0; i < moved.length; i++) moved[i] = 0; movedN = 0; }   // 明るさが まるごと変わったこまは 数えない
+  prev = cur;
+}
+function rad() { return Math.min(W, H) * 0.09 * CFG.size; }
+function movedAt(o) {   // 的のまわりで 動いた升の数
+  if (!movedN || !moved) return 0;
+  var r = rad(), n = 0, cx, cy;
+  for (cy = 0; cy < MH; cy++) for (cx = 0; cx < MW; cx++) {
+    if (!moved[cy * MW + cx]) continue;
+    var dx = (cx + 0.5) / MW * W - o.x * W, dy = (cy + 0.5) / MH * H - o.y * H;
+    if (dx * dx + dy * dy < r * r) n++;
+  }
+  return n;
+}
+function at(o) {   // 画面の場所を、手ごたえの部品の場所（奥行き 0）にする
+  var road = Math.min(W * 0.3, H * 0.34);
+  return { x: (o.x * W - W / 2) / road, y: (H * 0.92 - o.y * H) / road };
+}
+function addObj() {   // ほかの的と重ならない場所に 1 つ出す。進むほど 💣 が増える
+  var x = 0, y = 0, k, j, ok;
+  for (k = 0; k < 6; k++) {
+    x = 0.14 + Math.random() * 0.72; y = 0.22 + Math.random() * 0.62; ok = true;
+    for (j = 0; j < objs.length; j++) if (Math.abs(objs[j].x - x) < 0.2 && Math.abs(objs[j].y - y) < 0.14) ok = false;
+    if (ok) break;
+  }
+  var r = Math.random(), bad = CFG.badRate + T / CFG.seconds * 0.15;
+  var kind = r < CFG.goldRate ? "gold" : r < CFG.goldRate + bad ? "bad" : "good";
+  objs.push({ x: x, y: y, kind: kind, ch: kind === "gold" ? CFG.gold : kind === "bad" ? pick(CFG.bad) : pick(CFG.good), t: 0, life: kind === "bad" ? CFG.life * 1.3 : CFG.life });
+}
+function touchObj(i) {
+  var o = objs[i], a = at(o);
+  objs.splice(i, 1);
+  if (o.kind === "bad") {
+    if (hurtT > 0) return;
+    lives--; combo = 0; hurtT = 1; ouch(a.x, a.y, 0);
+    if (lives <= 0) finish(false, "コンボ最高 " + best);
+    return;
+  }
+  combo++; best = Math.max(best, combo);
+  var add = o.kind === "gold" ? 5 : 1 + Math.floor(combo / 5);   // 5 つ続くごとに 1 回の点が増える
+  score += add;
+  if (o.kind === "gold") { gotIt(a.x, a.y, 0, "+5"); quake(unit() * 0.3, 0.15); }
+  else { burst(a.x, a.y, 0, CFG.spark, 10); pop("+" + add, a.x, a.y, 0); chime(combo); }
+}
+var game = {
+  start: function () {
+    objs = []; lives = CFG.lives; spawnT = 0.8; combo = 0; best = 0; hurtT = 0;
+    if (state === "play" && !camTried) startCam();   // 読み込んだだけ（試しの枠）では カメラを頼まない
+  },
+  tap: function (i) {   // キーの 1 2 3・← →: その列で いちばん古い的に さわる
+    for (var j = 0; j < objs.length; j++) if (Math.floor(objs[j].x * 3) === i) { touchObj(j); return; }
+    sfx("tap");
+  },
+  touch: function (px, py, down) {   // 指で さわる（カメラが無くても遊べる）
+    if (!down) return;
+    var r = rad();
+    for (var j = objs.length - 1; j >= 0; j--) {
+      var dx = px - objs[j].x * W, dy = py - objs[j].y * H;
+      if (dx * dx + dy * dy < r * r * 1.3) { touchObj(j); return; }
+    }
+  },
+  update: function (dt) {
+    var up = 1 + T / CFG.seconds * CFG.speedUp, i;   // だんだん 早く出る
+    hurtT -= dt; spawnT -= dt;
+    sense();
+    if (spawnT <= 0) { spawnT = CFG.spawnEvery / up; if (objs.length < 6) addObj(); }
+    for (i = objs.length - 1; i >= 0; i--) {
+      var o = objs[i];
+      o.t += dt;
+      if (o.t > 0.25 && movedAt(o) >= CFG.hits) { touchObj(i); if (state !== "play") return; continue; }
+      if (o.t >= o.life) { if (o.kind !== "bad") combo = 0; objs.splice(i, 1); }   // 取りのがすと コンボが切れる
+    }
+  },
+  timeUp: function () { finish(score >= CFG.need, "コンボ最高 " + best); },
+  draw: function () {
+    drawWorld(T);
+    var u = unit(), r = rad(), i, cx, cy;
+    if (camReady()) {
+      g.globalAlpha = CFG.camAlpha; cover(g, W, H); g.globalAlpha = 1;
+      if (moved && movedN) {   // 動いた所を 光らせる（どこが動いたと見たかが 分かるように）
+        g.fillStyle = CFG.spark; g.globalAlpha = 0.25;
+        for (cy = 0; cy < MH; cy++) for (cx = 0; cx < MW; cx++) if (moved[cy * MW + cx]) g.fillRect(cx * W / MW, cy * H / MH, W / MW + 1, H / MH + 1);
+        g.globalAlpha = 1;
+      }
+    }
+    for (i = 0; i < objs.length; i++) {
+      var o = objs[i], x = o.x * W, y = o.y * H, left = 1 - o.t / o.life, bob = Math.sin(T * 5 + i) * u * 0.15;
+      g.strokeStyle = o.kind === "bad" ? "rgba(255,80,80,0.9)" : o.kind === "gold" ? "#ffe27a" : "rgba(255,255,255,0.85)";
+      g.lineWidth = Math.max(3, u * 0.3);
+      g.beginPath(); g.arc(x, y, r, -1.5708, -1.5708 + 6.2832 * Math.max(0, left)); g.stroke();   // まわりの輪が 残りの時間
+      if (o.kind === "bad" && Math.floor(T * 6) % 2) { g.fillStyle = "rgba(255,60,60,0.25)"; g.beginPath(); g.arc(x, y, r, 0, 6.3); g.fill(); }
+      g.fillStyle = "#000"; g.font = (r * 1.2) + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+      g.fillText(o.ch, x, y + bob);
+    }
+    if (state === "play") {
+      text(hearts(lives), 12, 24 + u * 1.6, u, "#ff8a8a", "left");
+      bar(W * 0.3, 24 + u * 1.1, W * 0.4, u * 0.35, score / CFG.need, CFG.line);   // 勝ちまでの点
+      if (camMsg) text(camMsg, W / 2, H - u * 1.5, fitSize(camMsg, u * 0.9), "#9be7ff");
+      showCombo(combo);
+    }
+  }
 };`
   };
 
@@ -1966,7 +2115,8 @@ var game = {
     fight: { myHp: 20, foeHp: 14, foeUp: 4, bossHp: 10, need: 3, punch: 2, special: 10, gain: 0.15, guardSec: 0.5, tell: 0.9, blockRate: 0.2, grabRate: 0.3, foeDmg: 2, button: "#3b4a8a" },
     cards: { chips: 10, bet: 2, need: 30, button: "#b45309", back: "#1e3a8a" },
     escape: { rooms: 3, codeLen: 3, penalty: 3 },
-    brawl: { myHp: 40, foeHp: 30, foeUp: 8, bossHp: 20, need: 3, gain: 0.12, special: 12, foeDmg: 3, tell: 0.45, blockRate: 0.2, spark: "#ffe27a" }
+    brawl: { myHp: 40, foeHp: 30, foeUp: 8, bossHp: 20, need: 3, gain: 0.12, special: 12, foeDmg: 3, tell: 0.45, blockRate: 0.2, spark: "#ffe27a" },
+    camera: { lives: 3, need: 30, life: 2.6, spawnEvery: 0.9, speedUp: 0.8, badRate: 0.15, goldRate: 0.07, sense: 30, hits: 2, size: 1, camAlpha: 0.75, spark: "#ffe27a" }
   };
   const MOVES = (a, b, c) => [
     { icon: a[0], name: a[1], hit: 0.95, min: 2, max: 4 },
@@ -1989,10 +2139,11 @@ var game = {
     fight: "左 ガード・まん中 パンチ・右 必殺",
     cards: "左 ひく・まん中 とめる・右 倍にする",
     escape: "左・まん中・右を しらべる　暗号は ◀ ● ▶",
-    brawl: "画面の ボタンで 動かす（PC は ← → ↑ Z X C）"
+    brawl: "画面の ボタンで 動かす（PC は ← → ↑ Z X C）",
+    camera: "カメラが 使えないときは 指で タッチ"
   };
 
-  // ジャンルごとの設定（core.js の GENRES と同じ 15 個。テストで確かめる）。
+  // ジャンルごとの設定（core.js の GENRES と同じ 16 個。テストで確かめる。カメラは #138 で足した）。
   const THEMES = {
     "アクション": { kind: "brawl", title: "まちかど ファイト", how: ["左下で 歩く・右下で ジャンプ・パンチ・キック", "あいてと 反対へ 押すと ガード・❗ が見えたら 守る"], scoreLabel: "⭐", winText: "まちの チャンピオン！", loseText: "K.O.…", seconds: 60,
       sky: ["#1b2a6b", "#f29f6b"], ground: "#3b3355", road: "#6b5e55", line: "#ffd36e", side: "🏮", scene: "street", bpm: 150, bgm: [330, 0, 392, 440, 0, 392, 330, 294, 330, 0, 494, 440, 392, 0, 330, 0],
@@ -2038,7 +2189,11 @@ var game = {
       pads: ["🔴", "🟡", "🔵"] },
     "脱出": { kind: "escape", title: "3 つの部屋", how: ["しらべて 道具と 暗号のメモを 見つけよう", "暗号の順に とびらへ 入れる"], scoreLabel: "🚪", winText: "脱出成功！", loseText: "とじこめられた…", seconds: 60,
       sky: ["#1c1917", "#57534e"], ground: "#292524", road: "#44403c", line: "#fbbf24", side: "🔒", scene: "room",bpm: 95, bgm: [196, 0, 0, 0, 233, 0, 0, 0, 196, 0, 0, 0, 175, 0, 0, 0],
-      hero: "🕵️", spots: ["🖼️", "🪴", "📦", "🗄️", "🧸", "🕰️"], tool: "🔑" }
+      hero: "🕵️", spots: ["🖼️", "🪴", "📦", "🗄️", "🧸", "🕰️"], tool: "🔑" },
+    // #138: カメラに うつった 自分の動きで 遊ぶ（映像は この画面の中だけで使う）
+    "カメラ": { kind: "camera", title: "からだで タッチ！", how: ["カメラに うつった 手を動かして 🎈 に さわろう", "💣 は よける・⭐ は 5 点・続けて さわると コンボ"], scoreLabel: "🎈", winText: "ナイス ムーブ！", loseText: "もうひと 動き…", seconds: 45,
+      sky: ["#0f172a", "#334155"], ground: "#1e293b", road: "#334155", line: "#38bdf8", side: "💡", scene: "mirror", bpm: 128, bgm: [392, 0, 523, 0, 659, 523, 0, 392, 440, 0, 587, 0, 698, 587, 0, 440],
+      hero: "🙌", good: ["🎈", "🫧", "🍎"], bad: ["💣"], gold: "⭐" }
   };
 
   /** そのジャンルの設定（共通の初めの値と合わせたもの）。無いジャンルは null。 */

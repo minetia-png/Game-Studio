@@ -39,7 +39,9 @@
     </div>
     <p id="stageWarn" class="error stageWarn" role="alert" hidden>ゲームが動き出しません。このページを配ったサイトの決まり（CSP）が、ゲームの中の script を止めている見込みです。GitHub Pages か手元のサーバー（python3 -m http.server）で開くと動きます。</p>
     <!-- allow="autoplay"（#122）: 枠の中のゲームが、タップのあとに音を鳴らし始められるようにする（sandbox の枠は別の住所の扱いになるため） -->
-    <iframe id="stage" title="ゲーム" sandbox="allow-scripts" allow="autoplay"></iframe>
+    <!-- camera *（#138）: カメラのサンプルが、タップのあとに前のカメラを頼めるようにする（使うたびにブラウザが聞く。試運転の枠には付けない）。
+         sandbox の枠は住所が無い扱いなので、'src' では合わず * にする。映像は枠の中だけで使い、この決まり（connect-src）で外へは送れない -->
+    <iframe id="stage" title="ゲーム" sandbox="allow-scripts" allow="autoplay; camera *"></iframe>
   </section>
 
   <!-- ゲーム変更: AI に作り変えを頼む・遊ぶ版を切り替える -->
