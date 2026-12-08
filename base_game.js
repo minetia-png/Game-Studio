@@ -56,13 +56,15 @@
 
   // ---- 音（Web Audio でその場で作る。音のファイルは使わない。#38 の返事「音を豪華に」） ----
   // スマホは、タップを離したとき（pointerup・touchend）でないと音を出せないので、そこで鳴らし始める。
-  // iPhone は、消音のスイッチが入っていると鳴らない。右上の 🔊 か M のキーで消す・戻す。
+  // 右上の 🔊 か M のキーで消す・戻す。
   var AC = null, master = null, noiseBuf = null, muted = false, VOL = 0.55;
   var bgmOn = false, bgmStep = 0, bgmNext = 0, BEAT = 60 / 150 / 2;   // 150 BPM の 8 分音符
   // 音が作れない・始まらない端末でも、遊ぶ動きは止めない（#71）。作るのに失敗したら、その後は音なしで遊ぶ（AC は null のまま）。
   var audioFailed = false;
   function unlock() {
     if (audioFailed) return;
+    // iPhone の消音スイッチが入っていても鳴るように、音の出し方を playback にする（#122。決められない端末はそのまま）
+    try { if (typeof navigator !== "undefined" && navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) { /* そのまま */ }
     if (!AC) {
       var Ctor = window.AudioContext || window.webkitAudioContext;
       if (!Ctor) { audioFailed = true; return; }
@@ -318,6 +320,8 @@
   cv.addEventListener("touchstart", function (e) { direct(e.changedTouches && e.changedTouches[0]); }, { passive: true });
   cv.addEventListener("mousedown", late);
   cv.addEventListener("click", function (e) { unlockSafe(); late(e); });
+  cv.addEventListener("pointerup", unlockSafe);   // canvas にも直接付ける（window に届かない端末のため。#122）
+  cv.addEventListener("touchend", unlockSafe, { passive: true });
   window.addEventListener("pointerup", unlockSafe);
   window.addEventListener("touchend", unlockSafe, { passive: true });
   window.addEventListener("keydown", safe(function (e) {

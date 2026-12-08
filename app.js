@@ -131,6 +131,9 @@
     for (const t of TABS) $(t + "View").hidden = t !== tab;
     for (const b of document.querySelectorAll("[data-tab]")) b.classList.toggle("on", b.dataset.tab === tab);
     if (tab !== "quiz") { quiz = null; voice.stop(); }
+    // あそぶ の間だけ、iPhone の消音スイッチが入っていてもゲームの音が鳴るようにする（#122）。音の出し方はページ全体で 1 つなので、
+    // ほかのタブ（ロックの演出・10 問テストの音）では元（auto。消音スイッチに従う）に戻す。決められない端末はそのまま
+    try { if (navigator.audioSession) navigator.audioSession.type = tab === "play" ? "playback" : "auto"; } catch (e) { /* そのまま */ }
     if (tab === "play") startGame();
     else $("stage").srcdoc = "";   // 裏でゲームを動かし続けない
     if (tab === "change") fillChange();

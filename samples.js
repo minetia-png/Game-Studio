@@ -352,18 +352,22 @@ function drawFx() {
 }
 
 // 音: Web Audio でその場で作る（音のファイルは使わない）。指を離したときに鳴らし始める。右上の 🔊 か M で消す
-var AC = null, out = null, muted = false, beat = 0, nextBeat = 0;
+// #122: 受け口は canvas にも付け、running でなければタップのたびに起こす。iPhone の消音スイッチでも鳴らす（playback）
+var AC = null, out = null, muted = false, beat = 0, nextBeat = 0, noAudio = false;
 function unlock() {
+  if (noAudio) return;
+  try { if (typeof navigator !== "undefined" && navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) { /* そのまま */ }
   try {
     if (!AC) {
       var K = window.AudioContext || window.webkitAudioContext;
-      if (!K) return;
+      if (!K) { noAudio = true; return; }
       AC = new K(); out = AC.createGain(); out.gain.value = muted ? 0 : 0.5; out.connect(AC.destination);
+      if (state === "play") sfx("start");   // 最初のタップの音のかわり
     }
-    if (AC.state === "suspended") { var p = AC.resume(); if (p && p.catch) p.catch(function () {}); }
+    if (AC.state !== "running" && AC.resume) { var p = AC.resume(); if (p && p.catch) p.catch(function () {}); }
   } catch (e) { /* 音なしで続ける */ }
 }
-function toggleMute() { muted = !muted; if (out) out.gain.value = muted ? 0 : 0.5; }
+function soundWaits() { return !noAudio && !muted && (!AC || AC.state !== "running"); }function toggleMute() { muted = !muted; if (out) out.gain.value = muted ? 0 : 0.5; }
 function tone(freq, dur, type, vol, slide, at) {
   if (!AC || muted || !(freq > 0)) return;
   try {
@@ -383,6 +387,7 @@ function sfx(name) {
   else if (name === "land") tone(120, 0.06, "triangle", 0.18);
   else if (name === "win") [523, 659, 784, 1047].forEach(function (f, i) { tone(f, 0.18, "square", 0.22, 0, i * 0.14); });
   else if (name === "lose") [392, 330, 262].forEach(function (f, i) { tone(f, 0.25, "triangle", 0.25, 0, i * 0.2); });
+  else if (name === "start") { tone(523, 0.08, "square", 0.2); tone(784, 0.14, "square", 0.2, 0, 0.08); }
 }
 function bgm() {   // CFG.bgm の音（Hz。0 は休み）を CFG.bpm の速さでくり返す。4 つごとに低い音、裏で小さく刻む
   if (!AC || muted || AC.state !== "running") return;
@@ -421,6 +426,9 @@ cv.addEventListener("touchstart", function (e) {   // pointerdown が来ない�
   var t = e.changedTouches[0];
   safe(function () { onDown(t.clientX, t.clientY); });
 }, { passive: true });
+cv.addEventListener("pointerup", unlock);
+cv.addEventListener("touchend", unlock, { passive: true });
+cv.addEventListener("click", unlock);
 window.addEventListener("pointerup", unlock);
 window.addEventListener("touchend", unlock, { passive: true });
 window.addEventListener("keydown", function (e) {
@@ -458,6 +466,7 @@ function hud() {
   }
   g.fillStyle = "#000"; g.font = (u * 1.3) + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
   g.fillText(muted ? "🔇" : "🔊", W - 28, 28);
+  if (state === "play" && T > 1.5 && soundWaits()) text("タップで音が出ます", W - 52, 28, u * 0.65, "#ffe27a", "right");
 }
 function frame(ts) {
   requestAnimationFrame(frame);
