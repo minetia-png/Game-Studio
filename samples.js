@@ -1,7 +1,7 @@
 // ゲーム工房のサンプルのゲーム（Issue #90）。土台のゲームの「🤖 AI に作ってもらう」のジャンルごとに、はじめから入れておく 1 枚の HTML。
 // AI には、このサンプルの「書き換える所だけ」を返してもらう（core.js の SYSTEM_SAMPLE・applyEdits）。HTML を全部書かせないので早い。
 // 作り: 共通の部品（奥行きのある場面〔ジャンルごとに 1 つ。#121〕・絵文字の立て札・Web Audio の音・タップ・手ごたえ〔揺れ・ヒットストップ・粒・浮かぶ文字。#104〕）
-// ＋ 型（はじめの 6 つ: 走る・よける・うつ・タイミング・たたかい・おぼえる。#121 で 9 つ、#138 でカメラ、#152 でレトロの 2 つ〔ブロックくずし・ピンボール〕を足した）＋ ジャンルごとの設定（CFG）。
+// ＋ 型（はじめの 6 つ: 走る・よける・うつ・タイミング・たたかい・おぼえる。#121 で 9 つ、#138 でカメラ、#152 でレトロの 5 つ〔ブロックくずし・ピンボール・レトロシューティング・ヘビゲーム・パドルテニス〕を足した）＋ ジャンルごとの設定（CFG）。
 // どの型も、遊びの芯 1 つ・続けると増えるコンボ（か、それに当たるもの）・先に見せる知らせ・進むほど上がるむずかしさ・ときどき来る変化（パワーアップ・ボス・ぎゃく順）を持つ（走るは #104、ほかの 5 つは #113）。
 // 操作は画面の左・まん中・右をタップ（PC は ← → ・スペース・1 2 3、M で音を消す）。走る（run）だけは、左右が 1 列ずつ動く・まん中が跳ぶ（game.press）。
 // この中身では ` と ${ と、= や < や > を 5 つ以上つなげた行を使わない（String.raw の囲みと、書き換えの組の区切りに当たるため）。
@@ -352,6 +352,32 @@ const SCENE_FNS = {   // 場面の名前 → 描き方（THEMES の scene で選
     g.fillText(CFG.side, x0 + tw * 0.08, H * 0.6); g.fillText(CFG.side, x0 + tw * 0.92, H * 0.6);
     g.globalAlpha = 1;
     g.strokeStyle = CFG.line; g.lineWidth = 4; g.strokeRect(x0 + 2, 2, tw - 4, H + 8);
+    return 1;
+  },
+  nightsky: function (s) {   // 夜空（上から下への ぼかし・またたく星・下の地面と その線。#152 の返事）
+    var gr = g.createLinearGradient(0, 0, 0, H), i;
+    gr.addColorStop(0, CFG.sky[0]); gr.addColorStop(1, CFG.sky[1]);
+    g.fillStyle = gr; g.fillRect(0, 0, W, H);
+    g.fillStyle = "#ffffff";
+    for (i = 0; i < 50; i++) { g.globalAlpha = 0.25 + 0.5 * Math.abs(Math.sin(s * 1.5 + i)); g.fillRect(scR(i) * W, scR(i + 100) * H * 0.9, 2, 2); }
+    g.globalAlpha = 1;
+    g.fillStyle = CFG.ground; g.fillRect(0, H * 0.94, W, H * 0.06);
+    g.fillStyle = CFG.line; g.fillRect(0, H * 0.94, W, 2);
+    return 1;
+  },
+  garden: function () {   // 庭（草の地に ちらばる 絵文字の花。盤の升目は 型 snake が描く。#152 の返事）
+    g.fillStyle = CFG.ground; g.fillRect(0, 0, W, H);
+    g.fillStyle = "#000"; g.globalAlpha = 0.55; g.font = (unit() * 1.3) + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+    for (var i = 0; i < 12; i++) g.fillText(CFG.side, scR(i + 5) * W, scR(i + 25) * H);
+    g.globalAlpha = 1;
+    return 1;
+  },
+  court: function () {   // コート（暗い地・まん中の点線・ふちの線。#152 の返事）
+    g.fillStyle = CFG.ground; g.fillRect(0, 0, W, H);
+    var n = 12, w = W / n, i;
+    g.fillStyle = CFG.road;
+    for (i = 0; i < n; i++) g.fillRect(i * w + w * 0.25, H * 0.5, w * 0.5, 4);
+    g.strokeStyle = CFG.road; g.lineWidth = 3; g.strokeRect(1.5, 1.5, W - 3, H - 3);
     return 1;
   }
 };
@@ -2374,6 +2400,288 @@ var game = {
       showCombo(combo);
     }
   }
+};`,
+
+    // ---- ここから下の 3 つは Issue #152 の返事（2026-12-09）で足した レトロなゲーム。昔からある遊びの形だけを使い、実在のゲームの名前・絵・面は まねしない。
+    invade: String.raw`// レトロシューティング（Issue #152 の返事）: ならんだ敵が 横に動き、はしに着くたびに 1 段おりてくる。数が減るほど 速くなる。
+// 自分は 下で 左右に動く（指でなぞった所・マウス・← →）。弾は CFG.fireEvery 秒ごとに 自動で出る。外さずに 続けて当てると コンボ（外すと切れる）。
+// 敵は CFG.bomb を落とす（当たると ❤ が減る。3 つの かべが 4 回まで ふせぐ）。ときどき 上を横切る CFG.bonus は 5 点。全部たおすと 次の面。
+// 敵が 自分の高さまで おりたら 負け。時間までに CFG.need 点で 勝ち。場所は 画面の幅・高さに対する割合（0〜1）で持つ
+var foes = [], fx0 = 0, fy0 = 0, dir = 1, shots = [], bombs = [], walls = [], shipX = 0.5, aimX = 0.5, keyL = false, keyR = false;
+var fireT = 0, bombT = 0, lives = 0, combo = 0, best = 0, wave = 0, hurtT = 0, bonus = null, bonusT = 0, alive = 0;
+var GX = 0.11, GY = 0.055, SY = 0.88;   // 敵の間（横・たて）と、自分の高さ
+if (cv.style) cv.style.touchAction = "none";   // なぞっている間に 画面が動かないように
+cv.addEventListener("pointermove", function (e) { if (state === "play" && W) aimX = e.clientX / W; });
+cv.addEventListener("touchmove", function (e) { var t = e.changedTouches && e.changedTouches[0]; if (t && state === "play" && W) aimX = t.clientX / W; }, { passive: true });
+function at(x, y) { var road = Math.min(W * 0.3, H * 0.34); return { x: (x * W - W / 2) / road, y: (H * 0.92 - y * H) / road }; }   // 割合の場所を、手ごたえの部品の場所（奥行き 0）にする
+function newWave() {   // 次の面（少し下から始まり、少し速い）
+  wave++; foes = []; fx0 = 0.5 - (CFG.cols - 1) * GX / 2; fy0 = 0.17 + Math.min(3, wave - 1) * 0.03; dir = 1;
+  for (var r = 0; r < CFG.rows; r++) for (var c = 0; c < CFG.cols; c++) foes.push({ c: c, r: r, on: true });
+  alive = foes.length;
+}
+function foeSpeed() { return CFG.speed * (1 + (1 - alive / foes.length) * CFG.rush) * (1 + (wave - 1) * 0.15); }   // 減るほど速い
+function kill(f) {
+  var p = at(fx0 + f.c * GX, fy0 + f.r * GY);
+  f.on = false; alive--; combo++; best = Math.max(best, combo);
+  var add = 1 + Math.floor(combo / 5) + (f.r === 0 ? 1 : 0);   // 5 つ続くごとに 1 回の点が増える。いちばん上の段は 1 点多い
+  score += add; burst(p.x, p.y, 0, CFG.spark, 8); pop("+" + add, p.x, p.y, 0); chime(combo);
+  if (alive <= 0) { score += CFG.clearBonus; pop("クリア +" + CFG.clearBonus, 0, 2, 0); flashOn("rgba(255,255,255,0.3)", 0.2); sfx("win"); bombs = []; newWave(); }
+}
+function hurt() {   // 当たった（少しの間は 無敵）
+  if (hurtT > 0) return;
+  lives--; combo = 0; hurtT = 1.2;
+  var p = at(shipX, SY); ouch(p.x, p.y, 0);
+  if (lives <= 0) finish(false, "コンボ最高 " + best);
+}
+var game = {
+  start: function () {
+    wave = 0; newWave(); shots = []; bombs = []; walls = [{ x: 0.2, hp: 4 }, { x: 0.5, hp: 4 }, { x: 0.8, hp: 4 }];
+    shipX = 0.5; aimX = 0.5; keyL = false; keyR = false; fireT = 0.3; bombT = 1.5; lives = CFG.lives; combo = 0; best = 0; hurtT = 0; bonus = null; bonusT = CFG.bonusEvery * 0.6;
+  },
+  tap: function (i) { aimX = (i + 0.5) / 3; },   // キーの 1 2 3
+  touch: function (px, py, down) { if (down && W) aimX = px / W; },
+  key: function (k, down) { if (k === "ArrowLeft") keyL = down; else if (k === "ArrowRight") keyR = down; else return false; return true; },
+  update: function (dt) {
+    var i, j, f, s, p, minC = 99, maxC = -1, low = 0, hitW;
+    hurtT -= dt;
+    if (keyL) aimX -= dt * 1.2;
+    if (keyR) aimX += dt * 1.2;
+    aimX = Math.max(0.06, Math.min(0.94, aimX));
+    shipX += (aimX - shipX) * Math.min(1, dt * 16);
+    for (i = 0; i < foes.length; i++) if (foes[i].on) { minC = Math.min(minC, foes[i].c); maxC = Math.max(maxC, foes[i].c); low = Math.max(low, foes[i].r); }
+    fx0 += dir * foeSpeed() * dt;   // 横に動き、はしで 向きを変えて 1 段おりる
+    if ((dir > 0 && fx0 + maxC * GX > 0.93) || (dir < 0 && fx0 + minC * GX < 0.07)) { dir = -dir; fy0 += CFG.stepDown; tone(110, 0.08, "square", 0.12); }
+    if (fy0 + low * GY > SY - 0.06) { finish(false, "せめこまれた"); return; }
+    fireT -= dt;
+    if (fireT <= 0) { fireT = CFG.fireEvery; shots.push({ x: shipX, y: SY - 0.04 }); tone(900, 0.06, "square", 0.05, 300); }
+    for (i = shots.length - 1; i >= 0; i--) {
+      s = shots[i]; s.y -= CFG.shotSpeed * dt;
+      if (s.y < 0.08) { shots.splice(i, 1); combo = 0; continue; }   // 外すと コンボが切れる
+      if (bonus && Math.abs(s.x - bonus.x) < 0.06 && Math.abs(s.y - 0.12) < 0.03) { score += 5; p = at(bonus.x, 0.12); gotIt(p.x, p.y, 0, "+5"); bonus = null; shots.splice(i, 1); continue; }
+      for (j = 0; j < foes.length; j++) {
+        f = foes[j];
+        if (f.on && Math.abs(s.x - fx0 - f.c * GX) < 0.045 && Math.abs(s.y - fy0 - f.r * GY) < 0.028) { shots.splice(i, 1); kill(f); break; }
+      }
+    }
+    bombT -= dt;
+    if (bombT <= 0 && alive > 0) {   // どれかの敵が 落とす（面が進むほど 多い）
+      bombT = CFG.bombEvery / (1 + (wave - 1) * 0.2);
+      f = pick(foes.filter(function (o) { return o.on; }));
+      bombs.push({ x: fx0 + f.c * GX, y: fy0 + f.r * GY });
+    }
+    for (i = bombs.length - 1; i >= 0; i--) {
+      s = bombs[i]; s.y += CFG.bombSpeed * dt; hitW = false;
+      for (j = 0; j < walls.length; j++) if (walls[j].hp > 0 && Math.abs(s.x - walls[j].x) < 0.08 && Math.abs(s.y - 0.76) < 0.02) { walls[j].hp--; hitW = true; break; }
+      if (hitW) { bombs.splice(i, 1); tone(160, 0.06, "square", 0.12); continue; }
+      if (Math.abs(s.x - shipX) < 0.05 && Math.abs(s.y - SY) < 0.03) { bombs.splice(i, 1); hurt(); if (state !== "play") return; continue; }
+      if (s.y > 1) bombs.splice(i, 1);
+    }
+    bonusT -= dt;
+    if (!bonus && bonusT <= 0) { bonusT = CFG.bonusEvery; bonus = { x: -0.05 }; }
+    if (bonus) { bonus.x += 0.25 * dt; if (bonus.x > 1.05) bonus = null; }
+  },
+  timeUp: function () { finish(score >= CFG.need, "コンボ最高 " + best); },
+  draw: function () {
+    drawWorld(T);
+    var u = unit(), i, f, fs = Math.min(W * GX * 0.8, H * GY * 0.9);
+    for (i = 0; i < walls.length; i++) if (walls[i].hp > 0) { g.globalAlpha = 0.2 + walls[i].hp * 0.2; g.fillStyle = CFG.wall; g.fillRect((walls[i].x - 0.08) * W, 0.75 * H, 0.16 * W, 0.02 * H); }
+    g.globalAlpha = 1;
+    g.fillStyle = "#000"; g.font = fs + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+    for (i = 0; i < foes.length; i++) { f = foes[i]; if (f.on) g.fillText(CFG.foes[f.r % CFG.foes.length], (fx0 + f.c * GX) * W, (fy0 + f.r * GY) * H + Math.sin(T * 6 + f.c) * 2); }
+    if (bonus) g.fillText(CFG.bonus, bonus.x * W, 0.12 * H);
+    for (i = 0; i < bombs.length; i++) g.fillText(CFG.bomb, bombs[i].x * W, bombs[i].y * H);
+    g.font = (fs * 1.2) + "px system-ui, sans-serif";
+    if (hurtT <= 0 || Math.floor(T * 12) % 2) g.fillText(CFG.hero, shipX * W, SY * H);   // 無敵の間は 点滅
+    g.fillStyle = CFG.line;
+    for (i = 0; i < shots.length; i++) g.fillRect(shots[i].x * W - 2, shots[i].y * H - u * 0.4, 4, u * 0.8);
+    if (state === "play") {
+      text(hearts(lives), 12, 24 + u * 1.6, u, "#ff8a8a", "left");
+      text("面 " + wave, W / 2, 24 + u * 1.6, u * 0.85, "#fff");
+      showCombo(combo);
+    }
+  }
+};`,
+
+    snake: String.raw`// ヘビゲーム（Issue #152 の返事）: ヘビは 升目の上を 止まらずに進む。左をタップで 左へ曲がり、右で 右へ曲がる（PC は 矢印キーで その向き）。
+// CFG.good を食べると 1 つ のびる。CFG.comboSec 秒のうちに 続けて食べると コンボ。ときどき出る CFG.gold は 5 点（CFG.goldSec 秒で消える）。
+// 点が増えると CFG.rock が 置かれる。かべ・自分の体・CFG.rock に ぶつかると ❤ が減り、短くなって まん中から やり直す。のびるほど 速い。時間までに CFG.need 点で 勝ち
+var snake = [], d = 0, q = [], stepT = 0, grow = 0, food = { x: -1, y: -1, ch: "" }, gold = null, goldT = 0, rocks = [], lives = 0, combo = 0, comboT = 0, best = 0;
+var DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0];   // 向き: 0 上・1 右・2 下・3 左
+function lay() {   // 盤の場所と 升の大きさ（画面の大きさから 毎こま決める）
+  var top = 24 + unit() * 2.6, cs = Math.min(W / CFG.cols, (H * 0.97 - top) / CFG.rows);
+  return { cs: cs, x0: (W - cs * CFG.cols) / 2, y0: top + (H * 0.97 - top - cs * CFG.rows) / 2 };
+}
+function at(c) {   // 升の場所を、手ごたえの部品の場所（奥行き 0）にする
+  var L = lay(), road = Math.min(W * 0.3, H * 0.34);
+  return { x: (L.x0 + (c.x + 0.5) * L.cs - W / 2) / road, y: (H * 0.92 - L.y0 - (c.y + 0.5) * L.cs) / road };
+}
+function taken(x, y) {
+  var i;
+  for (i = 0; i < snake.length; i++) if (snake[i].x === x && snake[i].y === y) return true;
+  for (i = 0; i < rocks.length; i++) if (rocks[i].x === x && rocks[i].y === y) return true;
+  return (food.x === x && food.y === y) || (!!gold && gold.x === x && gold.y === y);
+}
+function place() {   // 空いている升を 1 つ選ぶ（頭のすぐ近くは さける）
+  var x = 0, y = 0, k, h = snake[0];
+  for (k = 0; k < 60; k++) { x = rnd(CFG.cols); y = rnd(CFG.rows); if (!taken(x, y) && Math.abs(x - h.x) + Math.abs(y - h.y) > 2) break; }
+  return { x: x, y: y, ch: pick(CFG.good) };
+}
+function reset() {   // 長さ 3 で まん中から 上へ。少し待ってから 動き出す
+  var cx = Math.floor(CFG.cols / 2), cy = Math.floor(CFG.rows / 2), i;
+  snake = []; for (i = 0; i < 3; i++) snake.push({ x: cx, y: cy + i });
+  d = 0; q = []; grow = 0; rocks = []; gold = null; goldT = CFG.goldEvery; stepT = CFG.stepSec * 3;
+  food = { x: -1, y: -1, ch: "" }; food = place();
+}
+function turn(nd) {   // 向きを 予約する（2 つまで）。今の向き・ま後ろは 受けない
+  var cur = q.length ? q[q.length - 1] : d;
+  if (nd === cur || (nd + 2) % 4 === cur || q.length >= 2) return;
+  q.push(nd); sfx("tap");
+}
+function crash() {
+  var p = at(snake[0]);
+  lives--; combo = 0; ouch(p.x, p.y, 0);
+  if (lives <= 0) { finish(false, "長さ " + snake.length); return; }
+  reset();
+}
+function step() {   // 1 升 進む
+  if (q.length) d = q.shift();
+  var h = snake[0], nx = h.x + DX[d], ny = h.y + DY[d], i, p, add;
+  if (nx < 0 || ny < 0 || nx >= CFG.cols || ny >= CFG.rows) { crash(); return; }
+  for (i = 0; i < snake.length - (grow > 0 ? 0 : 1); i++) if (snake[i].x === nx && snake[i].y === ny) { crash(); return; }   // しっぽの先は どくので 当たらない
+  for (i = 0; i < rocks.length; i++) if (rocks[i].x === nx && rocks[i].y === ny) { crash(); return; }
+  snake.unshift({ x: nx, y: ny });
+  if (grow > 0) grow--; else snake.pop();
+  if (food.x === nx && food.y === ny) {
+    combo = comboT > 0 ? combo + 1 : 1; comboT = CFG.comboSec; best = Math.max(best, combo);
+    add = 1 + Math.floor(combo / 3);   // 3 つ続くごとに 1 回の点が増える
+    score += add; grow++; p = at(food); burst(p.x, p.y, 0, CFG.spark, 8); pop("+" + add, p.x, p.y, 0); chime(combo);
+    food = place();
+    if (rocks.length < CFG.maxRocks && score >= (rocks.length + 1) * CFG.rockEvery) rocks.push(place());
+  }
+  if (gold && gold.x === nx && gold.y === ny) { score += 5; p = at(gold); gotIt(p.x, p.y, 0, "+5"); gold = null; goldT = CFG.goldEvery; }
+}
+function put(L, ch, c) { g.fillText(ch, L.x0 + (c.x + 0.5) * L.cs, L.y0 + (c.y + 0.5) * L.cs); }
+var game = {
+  start: function () { lives = CFG.lives; combo = 0; comboT = 0; best = 0; reset(); },
+  tap: function (i) {   // 0 左へ曲がる・2 右へ曲がる（今の向きから見て）
+    var cur = q.length ? q[q.length - 1] : d;
+    if (i === 0) turn((cur + 3) % 4); else if (i === 2) turn((cur + 1) % 4);
+  },
+  touch: function (px, py, down) { if (down) game.tap(px < W / 3 ? 0 : px > W * 2 / 3 ? 2 : 1); },
+  key: function (k, down) {
+    var nd = k === "ArrowUp" ? 0 : k === "ArrowRight" ? 1 : k === "ArrowDown" ? 2 : k === "ArrowLeft" ? 3 : -1;
+    if (nd < 0) return false;
+    if (down) turn(nd);
+    return true;
+  },
+  update: function (dt) {
+    comboT -= dt; if (comboT <= 0) combo = 0;
+    goldT -= dt;
+    if (goldT <= 0) { if (gold) { gold = null; goldT = CFG.goldEvery; } else { gold = place(); goldT = CFG.goldSec; } }
+    stepT -= dt;
+    if (stepT <= 0) { stepT += CFG.stepSec * Math.max(0.55, 1 - snake.length * 0.02); step(); }   // のびるほど 速い
+  },
+  timeUp: function () { finish(score >= CFG.need, "長さ " + snake.length); },
+  draw: function () {
+    drawWorld(T);
+    var L = lay(), u = unit(), i, x, y, c;
+    for (y = 0; y < CFG.rows; y++) for (x = 0; x < CFG.cols; x++) { g.fillStyle = (x + y) % 2 ? CFG.road : CFG.line; g.fillRect(L.x0 + x * L.cs, L.y0 + y * L.cs, L.cs + 0.5, L.cs + 0.5); }
+    g.fillStyle = CFG.snake;
+    for (i = snake.length - 1; i >= 0; i--) { c = snake[i]; g.beginPath(); g.arc(L.x0 + (c.x + 0.5) * L.cs, L.y0 + (c.y + 0.5) * L.cs, L.cs * (i ? 0.4 : 0.48), 0, 6.3); g.fill(); }
+    g.fillStyle = "#000"; g.font = (L.cs * 0.8) + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+    put(L, CFG.hero, snake[0]);
+    if (food.x >= 0) put(L, food.ch, food);
+    for (i = 0; i < rocks.length; i++) put(L, CFG.rock, rocks[i]);
+    if (gold && (goldT > 2 || Math.floor(T * 8) % 2)) put(L, CFG.gold, gold);   // 消える前は 点滅
+    if (state === "play") {
+      text(hearts(lives), 12, 24 + u * 1.6, u, "#ff8a8a", "left");
+      text("長さ " + snake.length, W / 2, 24 + u * 1.6, u * 0.85, "#fff");
+      showCombo(combo);
+    }
+  }
+};`,
+
+    paddle: String.raw`// パドルテニス（Issue #152 の返事）: 下が自分、上が あいて（コンピューター）。玉を 打ち返して、あいての うしろへ通すと 1 点。自分の うしろへ通されると あいての 1 点。
+// パドルは 指でなぞった所（マウス・← →）へ動く。パドルの はしで打つと ななめに飛ぶ。ラリーが続くほど 玉が速くなる。
+// あいては 玉を追うが、動ける速さに かぎりがある（こちらの点が増えるほど 速くなる）。先に CFG.need 点で 勝ち。時間が来たら 点の多いほう
+var bx = 0, by = 0, vx = 0, vy = 0, stuck = 0, toMe = true, padX = 0.5, aimX = 0.5, cpuX = 0.5, keyL = false, keyR = false, mine = 0, theirs = 0, rally = 0, best = 0, trail = [];
+if (cv.style) cv.style.touchAction = "none";   // なぞっている間に 画面が動かないように
+cv.addEventListener("pointermove", function (e) { if (state === "play" && W) aimX = e.clientX / W; });
+cv.addEventListener("touchmove", function (e) { var t = e.changedTouches && e.changedTouches[0]; if (t && state === "play" && W) aimX = t.clientX / W; }, { passive: true });
+function lay() {   // 2 つのパドル・玉の 場所と大きさ（画面の大きさから 毎こま決める）。cy あいて・py 自分
+  var u = unit(), top = 24 + u * 2.4;
+  return { top: top, cy: top + u * 1.4, py: H * 0.88, pw: W * CFG.paddle, ph: u * 0.6, r: u * 0.4 };
+}
+function at(px, py) { var road = Math.min(W * 0.3, H * 0.34); return { x: (px - W / 2) / road, y: (H * 0.92 - py) / road }; }   // 画面の場所を、手ごたえの部品の場所（奥行き 0）にする
+function serve(me) { stuck = 0.9; toMe = me; rally = 0; trail = []; }   // まん中に置き、少し待って me（自分）のほうへ 出す
+function ballSpeed() { return H * CFG.speed * (1 + Math.min(rally, 12) * CFG.rallyUp); }
+function back(px, L, up) {   // パドルで 打ち返す。当たった場所で 向きが変わる（はしほど ななめ）
+  rally++; best = Math.max(best, rally);
+  var s = ballSpeed(), a = Math.max(-1, Math.min(1, (bx - px) / (L.pw / 2))) + (Math.random() - 0.5) * 0.1;
+  vx = s * Math.sin(a); vy = (up ? -1 : 1) * s * Math.cos(a);
+  tone(up ? 440 : 330, 0.05, "square", 0.15);
+}
+function fly(dt, L) {   // 玉を 4 きざみで動かし、壁・パドル・点を見る
+  var i, px = padX * W, cx = cpuX * W, p;
+  for (i = 0; i < 4; i++) {
+    bx += vx * dt / 4; by += vy * dt / 4;
+    if (bx < L.r) { bx = L.r; vx = Math.abs(vx); tone(240, 0.03, "square", 0.08); }
+    if (bx > W - L.r) { bx = W - L.r; vx = -Math.abs(vx); tone(240, 0.03, "square", 0.08); }
+    if (vy > 0 && by + L.r >= L.py && by - L.r <= L.py + L.ph && Math.abs(bx - px) <= L.pw / 2 + L.r) {
+      by = L.py - L.r; back(px, L, true);
+      if (rally % 5 === 0) { p = at(bx, by); pop("ラリー " + rally, p.x, p.y, 0); chime(rally / 5); }
+    }
+    if (vy < 0 && by - L.r <= L.cy + L.ph && by + L.r >= L.cy && Math.abs(bx - cx) <= L.pw / 2 + L.r) { by = L.cy + L.ph + L.r; back(cx, L, false); }
+    if (by < L.top - L.r * 2) {   // あいての うしろへ 通した
+      mine++; score = mine; p = at(bx, L.top + unit() * 3); gotIt(p.x, p.y, 0, "+1"); quake(unit() * 0.3, 0.15);
+      if (mine >= CFG.need) finish(true, mine + " - " + theirs); else serve(false);
+      return;
+    }
+    if (by > H + L.r * 2) {   // 自分の うしろへ 通された
+      theirs++; p = at(bx, H * 0.9); ouch(p.x, p.y, 0);
+      if (theirs >= CFG.need) finish(false, mine + " - " + theirs); else serve(true);
+      return;
+    }
+  }
+}
+var game = {
+  start: function () { mine = 0; theirs = 0; best = 0; padX = 0.5; aimX = 0.5; cpuX = 0.5; keyL = false; keyR = false; serve(true); },
+  tap: function (i) { aimX = (i + 0.5) / 3; },   // キーの 1 2 3
+  touch: function (px, py, down) { if (down && W) aimX = px / W; },
+  key: function (k, down) { if (k === "ArrowLeft") keyL = down; else if (k === "ArrowRight") keyR = down; else return false; return true; },
+  update: function (dt) {
+    var L = lay(), half = L.pw / 2 / W, s, a;
+    if (keyL) aimX -= dt * 1.3;
+    if (keyR) aimX += dt * 1.3;
+    aimX = Math.max(half, Math.min(1 - half, aimX));
+    padX += (aimX - padX) * Math.min(1, dt * 18);
+    var want = stuck <= 0 && vy < 0 ? bx / W : 0.5, sp = CFG.cpuSpeed * (1 + mine * 0.12) * dt;   // あいては 来る玉を追い、行った玉のあとは まん中へ戻る
+    cpuX += Math.max(-sp, Math.min(sp, want - cpuX));
+    cpuX = Math.max(half, Math.min(1 - half, cpuX));
+    if (stuck > 0) {
+      stuck -= dt; bx = W / 2; by = (L.cy + L.py) / 2;
+      if (stuck <= 0) { s = ballSpeed(); a = (Math.random() - 0.5) * 0.8; vx = s * Math.sin(a); vy = (toMe ? 1 : -1) * s * Math.cos(a); sfx("shot"); }
+    } else {
+      fly(dt, L);
+      if (state !== "play") return;
+      trail.push({ x: bx, y: by }); if (trail.length > 6) trail.shift();
+    }
+  },
+  timeUp: function () { finish(mine > theirs, mine + " - " + theirs); },
+  draw: function () {
+    drawWorld(T);
+    var L = lay(), u = unit(), i, X = stuck > 0 ? W / 2 : bx, Y = stuck > 0 ? (L.cy + L.py) / 2 : by;
+    g.fillStyle = CFG.foe; g.fillRect(cpuX * W - L.pw / 2, L.cy, L.pw, L.ph);
+    g.fillStyle = CFG.me; g.fillRect(padX * W - L.pw / 2, L.py, L.pw, L.ph);
+    g.fillStyle = CFG.ball;
+    if (stuck <= 0) for (i = 0; i < trail.length; i++) { g.globalAlpha = 0.08 * (i + 1); g.beginPath(); g.arc(trail[i].x, trail[i].y, L.r * 0.8, 0, 6.3); g.fill(); }   // 玉の尾
+    g.globalAlpha = 1; g.beginPath(); g.arc(X, Y, L.r, 0, 6.3); g.fill();
+    if (state === "play") {
+      text("あいて " + theirs + " / " + CFG.need, 12, 24 + u * 1.6, u * 0.85, "#ff8a8a", "left");
+      if (stuck > 0 && Math.floor(T * 6) % 2) text(toMe ? "▼" : "▲", W / 2, Y + (toMe ? 1 : -1) * u * 1.5, u, "#ffe27a");
+      showCombo(rally);
+    }
+  }
 };`
   };
 
@@ -2399,7 +2707,13 @@ var game = {
     // #152: speed は 1 秒に進む長さ（画面の高さに対する割合）、paddle は パドルの幅（画面の幅に対する割合）
     breakout: { lives: 3, need: 40, cols: 7, rows: 5, hardRows: 1, paddle: 0.24, speed: 0.5, speedUp: 0.5, dropRate: 0.12, wideSec: 8, clearBonus: 10, spark: "#ffe27a" },
     // #152: gravity・kick は 画面の高さに対する割合、flipRest・flipUp は フリッパーの角度（ラジアン。水平から 下・上）、flipSpeed は 角の速さ
-    pinball: { lives: 3, need: 30, gravity: 0.9, kick: 0.7, flipSec: 0.3, flipSpeed: 12, flipRest: 0.5, flipUp: 0.5, saveSec: 6, jackpot: 10, feverSec: 8, spark: "#ffe27a" }
+    pinball: { lives: 3, need: 30, gravity: 0.9, kick: 0.7, flipSec: 0.3, flipSpeed: 12, flipRest: 0.5, flipUp: 0.5, saveSec: 6, jackpot: 10, feverSec: 8, spark: "#ffe27a" },
+    // #152 の返事: 場所と速さは 画面の幅・高さに対する割合（speed 敵の横の速さ・rush 減ったときに速くなる分・stepDown 1 段おりる量）
+    invade: { lives: 3, need: 30, cols: 6, rows: 4, speed: 0.09, rush: 1.5, stepDown: 0.03, fireEvery: 0.45, shotSpeed: 0.9, bombEvery: 1.6, bombSpeed: 0.35, bonusEvery: 9, clearBonus: 10, spark: "#ffe27a" },
+    // #152 の返事: stepSec は 1 升 進むのにかかる秒、rockEvery は 何点ごとに 岩を 1 つ置くか
+    snake: { lives: 3, need: 12, cols: 11, rows: 15, stepSec: 0.24, comboSec: 4, goldEvery: 9, goldSec: 6, rockEvery: 4, maxRocks: 5, spark: "#ffe27a" },
+    // #152 の返事: need は 先に取ると勝ちの点、cpuSpeed は あいてのパドルが 1 秒に動ける長さ（画面の幅に対する割合）
+    paddle: { need: 5, paddle: 0.26, speed: 0.5, rallyUp: 0.05, cpuSpeed: 0.5, spark: "#ffe27a" }
   };
   const MOVES = (a, b, c) => [
     { icon: a[0], name: a[1], hit: 0.95, min: 2, max: 4 },
@@ -2425,10 +2739,13 @@ var game = {
     brawl: "画面の ボタンで 動かす（PC は ← → ↑ Z X C）",
     camera: "カメラが 使えないときは 指で タッチ",
     breakout: "指で なぞって パドルを動かす（PC は マウスか ← →）",
-    pinball: "左をタップで 左のフリッパー・右で 右・まん中で 両方"
+    pinball: "左をタップで 左のフリッパー・右で 右・まん中で 両方",
+    invade: "指で なぞって 左右に動く（PC は マウスか ← →）",
+    snake: "左をタップで 左へ曲がる・右で 右へ曲がる（PC は 矢印キー）",
+    paddle: "指で なぞって パドルを動かす（PC は マウスか ← →）"
   };
 
-  // ジャンルごとの設定（core.js の GENRES と同じ 18 個。テストで確かめる。カメラは #138、ブロックくずし・ピンボールは #152 で足した）。
+  // ジャンルごとの設定（core.js の GENRES と同じ 21 個。テストで確かめる。カメラは #138、ブロックくずし・ピンボールは #152、レトロシューティング・ヘビゲーム・パドルテニスは #152 の返事で足した）。
   const THEMES = {
     "アクション": { kind: "brawl", title: "まちかど ファイト", how: ["左下で 歩く・右下で ジャンプ・パンチ・キック", "あいてと 反対へ 押すと ガード・❗ が見えたら 守る"], scoreLabel: "⭐", winText: "まちの チャンピオン！", loseText: "K.O.…", seconds: 60,
       sky: ["#1b2a6b", "#f29f6b"], ground: "#3b3355", road: "#6b5e55", line: "#ffd36e", side: "🏮", scene: "street", bpm: 150, bgm: [330, 0, 392, 440, 0, 392, 330, 294, 330, 0, 494, 440, 392, 0, 330, 0],
@@ -2485,7 +2802,17 @@ var game = {
       hero: "🧱", ball: "#ffffff", power: "⭐", colors: ["#ff4d6d", "#ff9f1c", "#ffe14d", "#4ade80", "#38bdf8"] },
     "ピンボール": { kind: "pinball", title: "スター ピンボール", how: ["フリッパーで 玉を打ち返して バンパーに 当てよう", "上の ランプを 全部つけると ジャックポットで 点が 2 倍"], scoreLabel: "🎯", winText: "ハイスコア！", loseText: "ゲームオーバー…", seconds: 60,
       sky: ["#1e1b4b", "#4c1d95"], ground: "#0b0b14", road: "#a78bfa", line: "#f0abfc", side: "✨", scene: "pintable", bpm: 132, bgm: [262, 330, 392, 0, 523, 0, 392, 330, 294, 349, 440, 0, 587, 0, 440, 349],
-      hero: "🪩", bumpers: ["🌟", "🌙", "🪐"], ball: "#e5e7eb", flipper: "#fb7185" }
+      hero: "🪩", bumpers: ["🌟", "🌙", "🪐"], ball: "#e5e7eb", flipper: "#fb7185" },
+    // #152 の返事: レトロなゲームを さらに 3 つ
+    "レトロシューティング": { kind: "invade", title: "ほしぞら ぼうえい隊", how: ["ならんで おりてくる 敵を 全部 うちおとそう（弾は 自動で 出る）", "💧 は よけるか かべで ふせぐ・外さずに 当てると コンボ"], scoreLabel: "💥", winText: "まもりきった！", loseText: "せめこまれた…", seconds: 60,
+      sky: ["#020617", "#1e1b4b"], ground: "#0f172a", road: "#1e293b", line: "#a3e635", side: "✨", scene: "nightsky", bpm: 120, bgm: [196, 0, 175, 0, 165, 0, 147, 0, 196, 0, 175, 0, 165, 0, 147, 147],
+      hero: "🚀", foes: ["👾", "👽", "🤖", "🦑"], bomb: "💧", bonus: "☄️", wall: "#a3e635" },
+    "ヘビゲーム": { kind: "snake", title: "はらぺこ ヘビ", how: ["🍎 を食べると のびる・かべと 自分の体に ぶつからないように", "続けて食べると コンボ・⭐ は 5 点・🪨 に 注意"], scoreLabel: "🍎", winText: "おなか いっぱい！", loseText: "ごっつんこ…", seconds: 60,
+      sky: ["#14532d", "#166534"], ground: "#14532d", road: "#4ade80", line: "#86efac", side: "🌼", scene: "garden", bpm: 126, bgm: [262, 0, 294, 330, 0, 294, 262, 0, 392, 0, 330, 294, 0, 262, 247, 0],
+      hero: "🐍", good: ["🍎", "🍓", "🍊"], gold: "⭐", rock: "🪨", snake: "#facc15" },
+    "パドルテニス": { kind: "paddle", title: "ピコピコ テニス", how: ["玉を 打ち返して あいての うしろへ 通そう（先に 5 点で 勝ち）", "パドルの はしで 打つと ななめに 飛ぶ・ラリーが 続くと 速くなる"], scoreLabel: "🏓", winText: "勝ち！", loseText: "負け…", seconds: 60,
+      sky: ["#0a0f1e", "#0a0f1e"], ground: "#0a0f1e", road: "#334155", line: "#f8fafc", side: "🏓", scene: "court", bpm: 136, bgm: [330, 0, 0, 440, 0, 0, 330, 0, 294, 0, 0, 392, 0, 0, 294, 0],
+      hero: "🏓", ball: "#fde047", me: "#38bdf8", foe: "#fb7185" }
   };
 
   /** そのジャンルの設定（共通の初めの値と合わせたもの）。無いジャンルは null。 */
