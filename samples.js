@@ -1,7 +1,7 @@
 // ゲーム工房のサンプルのゲーム（Issue #90）。土台のゲームの「🤖 AI に作ってもらう」のジャンルごとに、はじめから入れておく 1 枚の HTML。
 // AI には、このサンプルの「書き換える所だけ」を返してもらう（core.js の SYSTEM_SAMPLE・applyEdits）。HTML を全部書かせないので早い。
-// 作り: 共通の部品（奥行きのある場面〔ジャンルごとに 15 の場面。#121〕・絵文字の立て札・Web Audio の音・タップ・手ごたえ〔揺れ・ヒットストップ・粒・浮かぶ文字。#104〕）
-// ＋ 6 つの型（走る・よける・うつ・タイミング・たたかい・おぼえる）＋ ジャンルごとの設定（CFG）。
+// 作り: 共通の部品（奥行きのある場面〔ジャンルごとに 1 つ。#121〕・絵文字の立て札・Web Audio の音・タップ・手ごたえ〔揺れ・ヒットストップ・粒・浮かぶ文字。#104〕）
+// ＋ 型（はじめの 6 つ: 走る・よける・うつ・タイミング・たたかい・おぼえる。#121 で 9 つ、#138 でカメラ、#152 でレトロの 2 つ〔ブロックくずし・ピンボール〕を足した）＋ ジャンルごとの設定（CFG）。
 // どの型も、遊びの芯 1 つ・続けると増えるコンボ（か、それに当たるもの）・先に見せる知らせ・進むほど上がるむずかしさ・ときどき来る変化（パワーアップ・ボス・ぎゃく順）を持つ（走るは #104、ほかの 5 つは #113）。
 // 操作は画面の左・まん中・右をタップ（PC は ← → ・スペース・1 2 3、M で音を消す）。走る（run）だけは、左右が 1 列ずつ動く・まん中が跳ぶ（game.press）。
 // この中身では ` と ${ と、= や < や > を 5 つ以上つなげた行を使わない（String.raw の囲みと、書き換えの組の区切りに当たるため）。
@@ -324,6 +324,34 @@ const SCENE_FNS = {   // 場面の名前 → 描き方（THEMES の scene で選
   mirror: function () {   // カメラの部屋（升目の床・上からのライト）。カメラが映ると その上に 自分の姿が重なる（#138）
     scGround(CFG.ground); scTiles(0, 2.4, 6, CFG.road, CFG.ground);
     scBeams(CFG.line, 3, 0.2);
+    return 1;
+  },
+  arcade: function (s) {   // むかしの ゲーム機の画面（暗い地・ゆっくり流れる うすい升目・走査線・ふちの光・下のすみの絵文字。#152）
+    g.fillStyle = CFG.ground; g.fillRect(0, 0, W, H);
+    var u = unit() * 2, x, y;
+    g.strokeStyle = CFG.road; g.globalAlpha = 0.5; g.lineWidth = 1; g.beginPath();
+    for (x = (W / 2) % u; x < W; x += u) { g.moveTo(x, 0); g.lineTo(x, H); }
+    for (y = (s * 12) % u; y < H; y += u) { g.moveTo(0, y); g.lineTo(W, y); }
+    g.stroke();
+    g.globalAlpha = 0.12; g.fillStyle = "#000";
+    for (y = 0; y < H; y += 4) g.fillRect(0, y, W, 2);
+    g.globalAlpha = 0.5; g.font = u + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillText(CFG.side, u, H - u); g.fillText(CFG.side, W - u, H - u);
+    g.globalAlpha = 1;
+    g.strokeStyle = CFG.line; g.lineWidth = 3; g.strokeRect(1.5, 1.5, W - 3, H - 3);
+    return 1;
+  },
+  pintable: function (s) {   // ピンボールの台（暗い部屋・たてに長い台の面・ゆれる輪の もよう・ふちの光。#152）。台の幅は 型 pinball の tbl() と同じ
+    g.fillStyle = CFG.ground; g.fillRect(0, 0, W, H);
+    var tw = Math.min(W, H * 0.62), x0 = (W - tw) / 2, i, gr = g.createLinearGradient(0, 0, 0, H);
+    gr.addColorStop(0, CFG.sky[0]); gr.addColorStop(1, CFG.sky[1]);
+    g.fillStyle = gr; g.fillRect(x0, 0, tw, H);
+    g.strokeStyle = CFG.road; g.lineWidth = 2; g.globalAlpha = 0.3;
+    for (i = 0; i < 4; i++) { g.beginPath(); g.arc(x0 + tw / 2, H * 0.4, tw * (0.14 + i * 0.1) + Math.sin(s * 2 + i) * 3, 0, 6.3); g.stroke(); }
+    g.globalAlpha = 0.6; g.fillStyle = "#000"; g.font = (tw * 0.07) + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillText(CFG.side, x0 + tw * 0.08, H * 0.6); g.fillText(CFG.side, x0 + tw * 0.92, H * 0.6);
+    g.globalAlpha = 1;
+    g.strokeStyle = CFG.line; g.lineWidth = 4; g.strokeRect(x0 + 2, 2, tw - 4, H + 8);
     return 1;
   }
 };
@@ -2095,6 +2123,257 @@ var game = {
       showCombo(combo);
     }
   }
+};`,
+
+    // ---- ここから下の 2 つは Issue #152（2026-12-09）で足した レトロなゲーム。どちらも 平らな画面で、玉の動きを この場で計算する。
+    // 昔からある遊びの形（玉を はね返して ブロックをこわす・フリッパーで 玉を打つ）だけを使い、実在のゲームの名前・絵・面は まねしない。
+    breakout: String.raw`// ブロックくずし（Issue #152）: 下のパドルで 玉を はね返し、上に並んだ ブロックを こわす。パドルは 指でなぞった所（マウス・← →）へ動く。
+// パドルに 当たる場所で はね返る向きが変わる。パドルに戻るまでに 続けて こわすと コンボで 点が増える。上の CFG.hardRows 段は 2 回で こわれる。
+// ときどき CFG.power が落ちてきて、取ると CFG.wideSec 秒 パドルが のびる。全部こわすと 次の面（少し速い）。玉を落とすと ❤ が減る。時間までに CFG.need 点で 勝ち
+var bricks = [], remain = 0, bx = 0, by = 0, vx = 0, vy = 0, stuck = 0, padX = 0.5, aimX = 0.5, keyL = false, keyR = false;
+var lives = 0, combo = 0, best = 0, wave = 0, wideT = 0, drops = [], trail = [];
+if (cv.style) cv.style.touchAction = "none";   // なぞっている間に 画面が動かないように
+cv.addEventListener("pointermove", function (e) { if (state === "play" && W) aimX = e.clientX / W; });
+cv.addEventListener("touchmove", function (e) { var t = e.changedTouches && e.changedTouches[0]; if (t && state === "play" && W) aimX = t.clientX / W; }, { passive: true });
+function lay() {   // ブロック・パドル・玉の 場所と大きさ（画面の大きさから 毎こま決める）
+  var u = unit(), top = 24 + u * 3, bh = Math.min(u * 1.25, H * 0.045);
+  return { top: top, bw: W / CFG.cols, bh: bh, y0: top + bh, py: H * 0.87, pw: W * CFG.paddle * (wideT > 0 ? 1.6 : 1), ph: u * 0.6, r: u * 0.38 };
+}
+function at(px, py) { var road = Math.min(W * 0.3, H * 0.34); return { x: (px - W / 2) / road, y: (H * 0.92 - py) / road }; }   // 画面の場所を、手ごたえの部品の場所（奥行き 0）にする
+function newWave() {   // 次の面。2 面目・4 面目…は すきまのある並び
+  wave++; bricks = []; remain = 0;
+  for (var r = 0; r < CFG.rows; r++) {
+    bricks.push([]);
+    for (var c = 0; c < CFG.cols; c++) {
+      var hp = (wave % 2 === 0 && (r + c) % 4 === 0) ? 0 : (r < CFG.hardRows ? 2 : 1);
+      bricks[r].push(hp); if (hp) remain++;
+    }
+  }
+}
+function serve() { stuck = 0.8; combo = 0; trail = []; }   // 玉を パドルの上に のせ、少し待って 打ち出す
+function ballSpeed() { return H * CFG.speed * (1 + T / CFG.seconds * CFG.speedUp) * (1 + (wave - 1) * 0.06); }   // 時間と面で 少しずつ速く
+function alive(r, c) { return r >= 0 && r < bricks.length && c >= 0 && c < CFG.cols && bricks[r][c] > 0; }
+function hit(r, c, L) {   // ブロックに 1 回当たった
+  var x = (c + 0.5) * L.bw, y = L.y0 + (r + 0.5) * L.bh, a = at(x, y);
+  bricks[r][c]--;
+  if (bricks[r][c] > 0) { tone(300, 0.05, "square", 0.15); burst(a.x, a.y, 0, "#ffffff", 4); return; }   // かたいブロックは 1 回目では こわれない
+  remain--; combo++; best = Math.max(best, combo);
+  var add = 1 + Math.floor(combo / 4) + (r < CFG.hardRows ? 1 : 0);   // 4 つ続くごとに 1 回の点が増える
+  score += add; burst(a.x, a.y, 0, CFG.colors[r % CFG.colors.length], 8); pop("+" + add, a.x, a.y, 0); chime(combo);
+  if (combo % 5 === 0) quake(unit() * 0.25, 0.12);
+  if (drops.length < 2 && Math.random() < CFG.dropRate) drops.push({ x: x, y: y });
+  if (remain <= 0) { score += CFG.clearBonus; pop("クリア +" + CFG.clearBonus, 0, 2, 0); flashOn("rgba(255,255,255,0.3)", 0.2); sfx("win"); newWave(); serve(); }
+}
+function fly(dt, L) {   // 玉を 4 きざみで動かし、壁・ブロック・パドルを見る（速くても すり抜けないように）
+  var i, r, c, px = padX * W;
+  for (i = 0; i < 4; i++) {
+    bx += vx * dt / 4; by += vy * dt / 4;
+    if (bx < L.r) { bx = L.r; vx = Math.abs(vx); tone(240, 0.03, "square", 0.08); }
+    if (bx > W - L.r) { bx = W - L.r; vx = -Math.abs(vx); tone(240, 0.03, "square", 0.08); }
+    if (by < L.top + L.r) { by = L.top + L.r; vy = Math.abs(vy); tone(240, 0.03, "square", 0.08); }
+    r = Math.floor((by + (vy > 0 ? L.r : -L.r) - L.y0) / L.bh); c = Math.floor(bx / L.bw);   // 進む先（上下）のブロック
+    if (alive(r, c)) { vy = -vy; hit(r, c, L); if (stuck > 0) return; continue; }
+    r = Math.floor((by - L.y0) / L.bh); c = Math.floor((bx + (vx > 0 ? L.r : -L.r)) / L.bw);   // 横のブロック
+    if (alive(r, c)) { vx = -vx; hit(r, c, L); if (stuck > 0) return; continue; }
+    if (vy > 0 && by + L.r >= L.py && by - L.r <= L.py + L.ph && Math.abs(bx - px) <= L.pw / 2 + L.r) {   // パドル: 当たった場所で 向きが変わる（端ほど ななめ）
+      var s = ballSpeed(), a = Math.max(-1, Math.min(1, (bx - px) / (L.pw / 2))) * 1.05 + (Math.random() - 0.5) * 0.1;
+      vx = s * Math.sin(a); vy = -s * Math.cos(a); by = L.py - L.r; combo = 0; sfx("tap");
+    }
+    if (by > H + L.r * 2) {   // 落とした
+      lives--; var o = at(bx, H * 0.9); ouch(o.x, o.y, 0);
+      if (lives <= 0) finish(false, "コンボ最高 " + best); else serve();
+      return;
+    }
+  }
+}
+var game = {
+  start: function () { wave = 0; newWave(); lives = CFG.lives; best = 0; wideT = 0; drops = []; padX = 0.5; aimX = 0.5; keyL = false; keyR = false; serve(); },
+  tap: function (i) { aimX = (i + 0.5) / 3; },   // キーの 1 2 3
+  touch: function (px, py, down) { if (down && W) aimX = px / W; },
+  key: function (k, down) { if (k === "ArrowLeft") keyL = down; else if (k === "ArrowRight") keyR = down; else return false; return true; },
+  update: function (dt) {
+    var L = lay(), half = L.pw / 2 / W, i;
+    wideT -= dt;
+    if (keyL) aimX -= dt * 1.3;
+    if (keyR) aimX += dt * 1.3;
+    aimX = Math.max(half, Math.min(1 - half, aimX));
+    padX += (aimX - padX) * Math.min(1, dt * 18);
+    if (stuck > 0) {
+      stuck -= dt; bx = padX * W; by = L.py - L.r;
+      if (stuck <= 0) { var s = ballSpeed(), a = (padX - 0.5) * 0.8 + (Math.random() - 0.5) * 0.6; vx = s * Math.sin(a); vy = -s * Math.cos(a); sfx("shot"); }
+    } else {
+      fly(dt, L);
+      if (state !== "play") return;
+      trail.push({ x: bx, y: by }); if (trail.length > 6) trail.shift();
+    }
+    for (i = drops.length - 1; i >= 0; i--) {   // 落ちてくる パワーアップ。パドルで取ると のびる
+      var d = drops[i];
+      d.y += H * 0.3 * dt;
+      if (d.y >= L.py && d.y <= L.py + L.ph + L.r * 2 && Math.abs(d.x - padX * W) <= L.pw / 2 + L.r) { wideT = CFG.wideSec; var p = at(d.x, L.py); gotIt(p.x, p.y, 0, "のびた！"); drops.splice(i, 1); }
+      else if (d.y > H + 40) drops.splice(i, 1);
+    }
+  },
+  timeUp: function () { finish(score >= CFG.need, "コンボ最高 " + best); },
+  draw: function () {
+    drawWorld(T);
+    var L = lay(), u = unit(), r, c, i, px = padX * W, X = stuck > 0 ? px : bx, Y = stuck > 0 ? L.py - L.r : by;
+    for (r = 0; r < bricks.length; r++) for (c = 0; c < CFG.cols; c++) {
+      if (!bricks[r][c]) continue;
+      var x = c * L.bw, y = L.y0 + r * L.bh;
+      g.fillStyle = CFG.colors[r % CFG.colors.length]; g.fillRect(x + 1.5, y + 1.5, L.bw - 3, L.bh - 3);
+      g.fillStyle = "rgba(255,255,255,0.35)"; g.fillRect(x + 1.5, y + 1.5, L.bw - 3, Math.max(2, L.bh * 0.2));
+      if (bricks[r][c] > 1) { g.strokeStyle = "#ffffff"; g.lineWidth = 2; g.strokeRect(x + 4, y + 4, L.bw - 8, L.bh - 8); }   // かたいブロックの印
+    }
+    g.fillStyle = "#000"; g.font = (u * 1.1) + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+    for (i = 0; i < drops.length; i++) g.fillText(CFG.power, drops[i].x, drops[i].y);
+    g.fillStyle = wideT > 0 ? CFG.spark : CFG.line; g.fillRect(px - L.pw / 2, L.py, L.pw, L.ph);
+    g.fillStyle = "rgba(255,255,255,0.5)"; g.fillRect(px - L.pw / 2, L.py, L.pw, Math.max(2, L.ph * 0.25));
+    g.fillStyle = CFG.ball;
+    if (stuck <= 0) for (i = 0; i < trail.length; i++) { g.globalAlpha = 0.08 * (i + 1); g.beginPath(); g.arc(trail[i].x, trail[i].y, L.r * 0.8, 0, 6.3); g.fill(); }   // 玉の尾
+    g.globalAlpha = 1; g.beginPath(); g.arc(X, Y, L.r, 0, 6.3); g.fill();
+    if (state === "play") {
+      var info = "面 " + wave + (wideT > 0 ? "　" + CFG.power + " " + Math.ceil(wideT) : "");
+      text(hearts(lives), 12, 24 + u * 1.6, u, "#ff8a8a", "left");
+      text(info, W / 2, 24 + u * 1.6, u * 0.85, wideT > 0 ? "#ffe27a" : "#fff");
+      showCombo(combo);
+    }
+  }
+};`,
+
+    pinball: String.raw`// ピンボール（Issue #152）: 上から落ちてくる玉を、左右のフリッパーで 打ち返す。左をタップで 左、右で 右、まん中で 両方（PC は ← → ・スペース）。
+// バンパー（CFG.bumpers）に当てると 点。続けて当てると コンボ。上の 5 つの ランプを 全部つけると ジャックポットで、CFG.feverSec 秒 点が 2 倍。
+// 玉が 下へ落ちると ❤ が減る（出てから CFG.saveSec 秒のうちは セーフで、1 度だけ 出し直す）。時間までに CFG.need 点で 勝ち
+var b = { x: 0, y: 0, vx: 0, vy: 0 }, fl = [], lamps = [], bumpT = [0, 0, 0], lives = 0, combo = 0, comboT = 0, best = 0, wait = 0, dropX = 0.5, saveT = 0, feverT = 0, lampT = 0;
+var BUMP = [[0.27, 0.3], [0.73, 0.3], [0.5, 0.5]];   // バンパーの場所（台の幅に対する横・台の上からフリッパーまでに対する たて）
+function tbl() {   // 台の場所と大きさ（画面の大きさから 毎こま決める。場面の台と同じ幅）。r 玉・th 壁の太さの半分・lx rx py フリッパーの軸・wy ななめの壁の上の端・ly ランプ・sy 玉の出る所
+  var tw = Math.min(W, H * 0.62), x0 = (W - tw) / 2, top = 24 + unit() * 2.4, py = H * 0.86;
+  return { tw: tw, x0: x0, top: top, py: py, r: tw * 0.028, th: tw * 0.012, lx: x0 + tw * 0.22, rx: x0 + tw * 0.78, len: tw * 0.23, br: tw * 0.075, wy: top + (py - top) * 0.76, ly: top + tw * 0.2, sy: top + tw * 0.28 };
+}
+function at(px, py) { var road = Math.min(W * 0.3, H * 0.34); return { x: (px - W / 2) / road, y: (H * 0.92 - py) / road }; }   // 画面の場所を、手ごたえの部品の場所（奥行き 0）にする
+function serve(save) { wait = 0.9; dropX = 0.42 + Math.random() * 0.16; saveT = save ? CFG.saveSec : 0; }   // 少し待ってから、上の ▼ の所に 玉を出す
+function flip(i) { if (fl[i].t <= 0) tone(180, 0.05, "square", 0.12); fl[i].t = CFG.flipSec; }   // フリッパーを上げる（押している間。長くても CFG.flipSec 秒）
+function drop(i) { fl[i].t = Math.min(fl[i].t, 0.05); }
+function ln(ax, ay, cx, cy, w, col) { g.strokeStyle = col; g.lineWidth = w; g.beginPath(); g.moveTo(ax, ay); g.lineTo(cx, cy); g.stroke(); }
+function addScore(n, px, py) { var a = at(px, py), add = n * (feverT > 0 ? 2 : 1); score += add; pop("+" + add, a.x, a.y, 0); }
+function bounce(ax, ay, cx, cy, R, e, wx, wy) {   // 線（a から c）に R より近ければ、押し出して はね返す。wx・wy は 線の先（c）の速さ（フリッパーが ふり上がる分だけ 強く飛ぶ）
+  var dx = cx - ax, dy = cy - ay, k = Math.max(0, Math.min(1, ((b.x - ax) * dx + (b.y - ay) * dy) / (dx * dx + dy * dy)));
+  var qx = ax + dx * k, qy = ay + dy * k, nx = b.x - qx, ny = b.y - qy, d = Math.sqrt(nx * nx + ny * ny);
+  if (d >= R || d === 0) return 0;
+  nx /= d; ny /= d; b.x = qx + nx * R; b.y = qy + ny * R;
+  var dot = (b.vx - wx * k) * nx + (b.vy - wy * k) * ny;
+  if (dot < 0) { b.vx -= (1 + e) * dot * nx; b.vy -= (1 + e) * dot * ny; }
+  return 1;
+}
+function stepFlips(h) {   // フリッパーの角度を進める（a は 水平から下向きの角度。w は 角の速さ）
+  for (var i = 0; i < 2; i++) {
+    var f = fl[i], want = f.t > 0 ? -CFG.flipUp : CFG.flipRest;
+    f.w = 0;
+    if (f.a > want) { f.w = -CFG.flipSpeed; f.a = Math.max(want, f.a + f.w * h); }
+    else if (f.a < want) { f.w = CFG.flipSpeed * 0.5; f.a = Math.min(want, f.a + f.w * h); }
+  }
+}
+function stepBall(h, t) {   // 1 きざみ ぶん 玉を動かし、壁・フリッパー・バンパー・ランプ・落ちたかを見る
+  var i, lim = H * 1.8, R = t.r + t.th, c = t.tw * 0.16;
+  b.vy += H * CFG.gravity * h;
+  var sp = Math.sqrt(b.vx * b.vx + b.vy * b.vy);
+  if (sp > lim) { b.vx *= lim / sp; b.vy *= lim / sp; }
+  b.x += b.vx * h; b.y += b.vy * h;
+  if (b.x < t.x0 + t.r) { b.x = t.x0 + t.r; b.vx = Math.abs(b.vx) * 0.7; }
+  if (b.x > t.x0 + t.tw - t.r) { b.x = t.x0 + t.tw - t.r; b.vx = -Math.abs(b.vx) * 0.7; }
+  if (b.y < t.top + t.r) { b.y = t.top + t.r; b.vy = Math.abs(b.vy) * 0.7; }
+  bounce(t.x0, t.top + c, t.x0 + c, t.top, R, 0.7, 0, 0);   // 上の 2 つの角（ななめ）
+  bounce(t.x0 + t.tw, t.top + c, t.x0 + t.tw - c, t.top, R, 0.7, 0, 0);
+  bounce(t.x0, t.wy, t.lx, t.py, R, 0.3, 0, 0);   // フリッパーへ下る ななめの壁
+  bounce(t.x0 + t.tw, t.wy, t.rx, t.py, R, 0.3, 0, 0);
+  for (i = 0; i < 2; i++) {
+    var f = fl[i], dir = i ? -1 : 1, px = i ? t.rx : t.lx, ca = Math.cos(f.a) * t.len, sa = Math.sin(f.a) * t.len;
+    bounce(px, t.py, px + dir * ca, t.py + sa, R, 0.4, -dir * sa * f.w, ca * f.w);
+  }
+  for (i = 0; i < BUMP.length; i++) {   // バンパー: 外へ はじく
+    var ux = t.x0 + t.tw * BUMP[i][0], uy = t.top + (t.py - t.top) * BUMP[i][1], nx = b.x - ux, ny = b.y - uy, d = Math.sqrt(nx * nx + ny * ny);
+    if (d < t.br + t.r && d > 0) {
+      nx /= d; ny /= d; b.x = ux + nx * (t.br + t.r); b.y = uy + ny * (t.br + t.r);
+      b.vx = b.vx * 0.3 + nx * H * CFG.kick; b.vy = b.vy * 0.3 + ny * H * CFG.kick;
+      bumpT[i] = 0.15; combo++; comboT = 2; best = Math.max(best, combo);
+      addScore(1 + Math.floor(combo / 5), ux, uy - t.br); chime(combo);   // 5 回続くごとに 1 回の点が増える
+      var o = at(b.x, b.y); burst(o.x, o.y, 0, CFG.spark, 5);
+      if (combo % 5 === 0) quake(unit() * 0.3, 0.12);
+    }
+  }
+  for (i = 0; i < 5; i++) {   // ランプ: 上を通ると つく。全部ついたら ジャックポット
+    var mx = t.x0 + t.tw * (0.18 + i * 0.16);
+    if (lampT <= 0 && !lamps[i] && Math.abs(b.x - mx) < t.tw * 0.06 && Math.abs(b.y - t.ly) < t.tw * 0.05) {
+      lamps[i] = 1; addScore(2, mx, t.ly); tone(880 + i * 110, 0.08, "triangle", 0.18);
+      if (lamps.indexOf(0) < 0) {
+        lamps = [0, 0, 0, 0, 0]; score += CFG.jackpot; feverT = CFG.feverSec; lampT = 1;   // 1 秒は つけ直さない（同じ所で すぐ付かないように）
+        var q = at(W / 2, H * 0.4); gotIt(q.x, q.y, 0, "ジャックポット +" + CFG.jackpot); quake(unit() * 0.5, 0.25); flashOn("rgba(255,255,255,0.3)", 0.2);
+      }
+    }
+  }
+  if (b.y > H + t.r * 2) {   // 下へ落ちた
+    if (saveT > 0) { var s = at(W / 2, H * 0.8); pop("セーフ！", s.x, s.y, 0, "#9be7ff"); sfx("tap"); serve(false); return; }
+    lives--; combo = 0; var p = at(b.x, H * 0.9); ouch(p.x, p.y, 0);
+    if (lives <= 0) finish(false, "コンボ最高 " + best); else serve(true);
+  }
+}
+var game = {
+  start: function () {
+    lamps = [0, 0, 0, 0, 0]; bumpT = [0, 0, 0]; fl = [{ a: CFG.flipRest, t: 0, w: 0 }, { a: CFG.flipRest, t: 0, w: 0 }];
+    lives = CFG.lives; combo = 0; comboT = 0; best = 0; feverT = 0; lampT = 0; serve(true);
+  },
+  tap: function (i) { if (i !== 2) flip(0); if (i !== 0) flip(1); },   // 0 左・1 両方・2 右
+  touch: function (px, py, down) {
+    var i = px < W * 0.4 ? 0 : px > W * 0.6 ? 2 : 1;
+    if (down) game.tap(i);
+    else { if (i !== 2) drop(0); if (i !== 0) drop(1); }
+  },
+  key: function (k, down) {
+    var i = k === "ArrowLeft" ? 0 : k === "ArrowRight" ? 2 : (k === " " || k === "ArrowUp") ? 1 : -1;
+    if (i < 0) return false;
+    if (down) game.tap(i);
+    else { if (i !== 2) drop(0); if (i !== 0) drop(1); }
+    return true;
+  },
+  update: function (dt) {
+    var t = tbl(), h = dt / 6, i;
+    comboT -= dt; if (comboT <= 0) combo = 0;   // 2 秒 当たらないと コンボが切れる
+    feverT -= dt; lampT -= dt; fl[0].t -= dt; fl[1].t -= dt;
+    for (i = 0; i < bumpT.length; i++) bumpT[i] -= dt;
+    if (wait > 0) { wait -= dt; b.x = t.x0 + t.tw * dropX; b.y = t.sy; b.vx = (Math.random() - 0.5) * t.tw * 0.4; b.vy = 0; }
+    else saveT -= dt;
+    for (i = 0; i < 6; i++) { stepFlips(h); if (wait <= 0 && state === "play") stepBall(h, t); }   // 6 きざみ（速くても すり抜けないように）
+  },
+  timeUp: function () { finish(score >= CFG.need, "コンボ最高 " + best); },
+  draw: function () {
+    drawWorld(T);
+    var t = tbl(), u = unit(), i, c = t.tw * 0.16, w = t.th * 2, X = wait > 0 ? t.x0 + t.tw * dropX : b.x, Y = wait > 0 ? t.sy : b.y;
+    g.lineCap = "round";
+    ln(t.x0, t.top + c, t.x0 + c, t.top, w, CFG.line); ln(t.x0 + t.tw, t.top + c, t.x0 + t.tw - c, t.top, w, CFG.line);
+    ln(t.x0, t.wy, t.lx, t.py, w, CFG.line); ln(t.x0 + t.tw, t.wy, t.rx, t.py, w, CFG.line);
+    for (i = 0; i < fl.length; i++) { var px = i ? t.rx : t.lx; ln(px, t.py, px + (i ? -1 : 1) * t.len * Math.cos(fl[i].a), t.py + t.len * Math.sin(fl[i].a), w, CFG.flipper); }
+    g.lineCap = "butt";
+    for (i = 0; i < 5; i++) {   // ランプ
+      g.beginPath(); g.arc(t.x0 + t.tw * (0.18 + i * 0.16), t.ly, t.tw * 0.03, 0, 6.3);
+      if (lamps[i]) { g.fillStyle = CFG.spark; g.fill(); } else { g.strokeStyle = CFG.road; g.lineWidth = 2; g.stroke(); }
+    }
+    for (i = 0; i < BUMP.length; i++) {   // バンパー（当たった瞬間は 白く光って ふくらむ）
+      var ux = t.x0 + t.tw * BUMP[i][0], uy = t.top + (t.py - t.top) * BUMP[i][1], br = t.br * (bumpT[i] > 0 ? 1.15 : 1);
+      g.fillStyle = bumpT[i] > 0 ? "#ffffff" : CFG.road; g.beginPath(); g.arc(ux, uy, br, 0, 6.3); g.fill();
+      g.strokeStyle = CFG.line; g.lineWidth = 3; g.stroke();
+      g.fillStyle = "#000"; g.font = (br * 1.1) + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+      g.fillText(CFG.bumpers[i % CFG.bumpers.length], ux, uy);
+    }
+    g.fillStyle = CFG.ball; g.beginPath(); g.arc(X, Y, t.r, 0, 6.3); g.fill();
+    g.fillStyle = "rgba(255,255,255,0.7)"; g.beginPath(); g.arc(X - t.r * 0.3, Y - t.r * 0.3, t.r * 0.3, 0, 6.3); g.fill();
+    if (state === "play") {
+      text(hearts(lives), 12, 24 + u * 1.6, u, "#ff8a8a", "left");
+      bar(W * 0.3, 24 + u * 1.1, W * 0.4, u * 0.35, score / CFG.need, CFG.line);   // 勝ちまでの点
+      if (feverT > 0) text("🔥 2 倍 " + Math.ceil(feverT), W / 2, t.py + u * 2.2, u, "#ffe27a");
+      else if (wait <= 0 && saveT > 0) text("セーフ " + Math.ceil(saveT), W / 2, t.py + u * 2.2, u * 0.8, "#9be7ff");
+      if (wait > 0 && Math.floor(T * 6) % 2) text("▼", X, Y - t.r * 3, u, "#ffe27a");
+      showCombo(combo);
+    }
+  }
 };`
   };
 
@@ -2116,7 +2395,11 @@ var game = {
     cards: { chips: 10, bet: 2, need: 30, button: "#b45309", back: "#1e3a8a" },
     escape: { rooms: 3, codeLen: 3, penalty: 3 },
     brawl: { myHp: 40, foeHp: 30, foeUp: 8, bossHp: 20, need: 3, gain: 0.12, special: 12, foeDmg: 3, tell: 0.45, blockRate: 0.2, spark: "#ffe27a" },
-    camera: { lives: 3, need: 30, life: 2.6, spawnEvery: 0.9, speedUp: 0.8, badRate: 0.15, goldRate: 0.07, sense: 30, hits: 2, size: 1, camAlpha: 0.75, spark: "#ffe27a" }
+    camera: { lives: 3, need: 30, life: 2.6, spawnEvery: 0.9, speedUp: 0.8, badRate: 0.15, goldRate: 0.07, sense: 30, hits: 2, size: 1, camAlpha: 0.75, spark: "#ffe27a" },
+    // #152: speed は 1 秒に進む長さ（画面の高さに対する割合）、paddle は パドルの幅（画面の幅に対する割合）
+    breakout: { lives: 3, need: 40, cols: 7, rows: 5, hardRows: 1, paddle: 0.24, speed: 0.5, speedUp: 0.5, dropRate: 0.12, wideSec: 8, clearBonus: 10, spark: "#ffe27a" },
+    // #152: gravity・kick は 画面の高さに対する割合、flipRest・flipUp は フリッパーの角度（ラジアン。水平から 下・上）、flipSpeed は 角の速さ
+    pinball: { lives: 3, need: 30, gravity: 0.9, kick: 0.7, flipSec: 0.3, flipSpeed: 12, flipRest: 0.5, flipUp: 0.5, saveSec: 6, jackpot: 10, feverSec: 8, spark: "#ffe27a" }
   };
   const MOVES = (a, b, c) => [
     { icon: a[0], name: a[1], hit: 0.95, min: 2, max: 4 },
@@ -2140,10 +2423,12 @@ var game = {
     cards: "左 ひく・まん中 とめる・右 倍にする",
     escape: "左・まん中・右を しらべる　暗号は ◀ ● ▶",
     brawl: "画面の ボタンで 動かす（PC は ← → ↑ Z X C）",
-    camera: "カメラが 使えないときは 指で タッチ"
+    camera: "カメラが 使えないときは 指で タッチ",
+    breakout: "指で なぞって パドルを動かす（PC は マウスか ← →）",
+    pinball: "左をタップで 左のフリッパー・右で 右・まん中で 両方"
   };
 
-  // ジャンルごとの設定（core.js の GENRES と同じ 16 個。テストで確かめる。カメラは #138 で足した）。
+  // ジャンルごとの設定（core.js の GENRES と同じ 18 個。テストで確かめる。カメラは #138、ブロックくずし・ピンボールは #152 で足した）。
   const THEMES = {
     "アクション": { kind: "brawl", title: "まちかど ファイト", how: ["左下で 歩く・右下で ジャンプ・パンチ・キック", "あいてと 反対へ 押すと ガード・❗ が見えたら 守る"], scoreLabel: "⭐", winText: "まちの チャンピオン！", loseText: "K.O.…", seconds: 60,
       sky: ["#1b2a6b", "#f29f6b"], ground: "#3b3355", road: "#6b5e55", line: "#ffd36e", side: "🏮", scene: "street", bpm: 150, bgm: [330, 0, 392, 440, 0, 392, 330, 294, 330, 0, 494, 440, 392, 0, 330, 0],
@@ -2193,7 +2478,14 @@ var game = {
     // #138: カメラに うつった 自分の動きで 遊ぶ（映像は この画面の中だけで使う）
     "カメラ": { kind: "camera", title: "からだで タッチ！", how: ["カメラに うつった 手を動かして 🎈 に さわろう", "💣 は よける・⭐ は 5 点・続けて さわると コンボ"], scoreLabel: "🎈", winText: "ナイス ムーブ！", loseText: "もうひと 動き…", seconds: 45,
       sky: ["#0f172a", "#334155"], ground: "#1e293b", road: "#334155", line: "#38bdf8", side: "💡", scene: "mirror", bpm: 128, bgm: [392, 0, 523, 0, 659, 523, 0, 392, 440, 0, 587, 0, 698, 587, 0, 440],
-      hero: "🙌", good: ["🎈", "🫧", "🍎"], bad: ["💣"], gold: "⭐" }
+      hero: "🙌", good: ["🎈", "🫧", "🍎"], bad: ["💣"], gold: "⭐" },
+    // #152: レトロなゲーム 2 つ（平らな画面。玉の動きを その場で計算する）
+    "ブロックくずし": { kind: "breakout", title: "ネオン ブロック", how: ["玉を はね返して ブロックを 全部こわそう", "続けて こわすと コンボ・⭐ を取ると パドルが のびる"], scoreLabel: "🧱", winText: "ハイスコア！", loseText: "ゲームオーバー…", seconds: 60,
+      sky: ["#05060f", "#0b1030"], ground: "#05060f", road: "#1e2a5a", line: "#38e8ff", side: "🕹️", scene: "arcade", bpm: 140, bgm: [330, 0, 330, 392, 0, 330, 494, 0, 440, 0, 392, 330, 0, 294, 330, 0],
+      hero: "🧱", ball: "#ffffff", power: "⭐", colors: ["#ff4d6d", "#ff9f1c", "#ffe14d", "#4ade80", "#38bdf8"] },
+    "ピンボール": { kind: "pinball", title: "スター ピンボール", how: ["フリッパーで 玉を打ち返して バンパーに 当てよう", "上の ランプを 全部つけると ジャックポットで 点が 2 倍"], scoreLabel: "🎯", winText: "ハイスコア！", loseText: "ゲームオーバー…", seconds: 60,
+      sky: ["#1e1b4b", "#4c1d95"], ground: "#0b0b14", road: "#a78bfa", line: "#f0abfc", side: "✨", scene: "pintable", bpm: 132, bgm: [262, 330, 392, 0, 523, 0, 392, 330, 294, 349, 440, 0, 587, 0, 440, 349],
+      hero: "🪩", bumpers: ["🌟", "🌙", "🪐"], ball: "#e5e7eb", flipper: "#fb7185" }
   };
 
   /** そのジャンルの設定（共通の初めの値と合わせたもの）。無いジャンルは null。 */
