@@ -5,7 +5,7 @@
   "use strict";
 
   // アプリのバージョン（#44 の返事）。sw.js の VERSION と同じ文字にする（テストで確かめる）。中身を変えたら両方を上げる。
-  const APP_VERSION = "crypto_lab_game-v53";
+  const APP_VERSION = "crypto_lab_game-v54";
   /** sw.js の中身から VERSION を読む。読めなければ null。 */
   function parseSwVersion(text) {
     const m = /const VERSION = "([^"]+)"/.exec(String(text || ""));
@@ -449,7 +449,9 @@
   ];
   const P2P_CODE_CHARS = "abcdefghjkmnpqrstuvwxyz23456789";   // 見まちがえやすい i l o 0 1 を外す
   const P2P_CODE_LEN = 8;
-  const P2P_CHUNK = 16000;                // 1 回に送る字の数（データの通り道の 1 回の上限より十分小さく）
+  // 1 回に送る字の数。データの通り道の 1 回の上限（端末によっては 64 KB）より十分小さく。
+  // 広場ではもう一度包む（字が増える）ので、日本語ばかりでも 64 KB を超えないよう 8000 にした（#157 の広場で 16000 から下げた）
+  const P2P_CHUNK = 8000;
   const P2P_WAIT_MS = 10 * 60 * 1000;     // 送る側がコードを出して待つ長さ
 
   /** 送るためのコード（8 字。31 字から選ぶので約 8.5 × 10^11 とおり）。randomValues は Uint32Array を埋める関数（crypto.getRandomValues）。 */
@@ -507,6 +509,99 @@
       st.title = st.head.title;
     } else throw new Error("送られてきた中身が読めません");
     return st;
+  }
+
+  // ---- 広場（Issue #157 の返事「1 は B」） ----
+  // ゲーム工房を開いている誰でも入れる広場。作品を置いておくサーバーは無く、各端末の「棚」に置いた作品を、いま広場にいる人どうしで受け渡す。
+  // 決まった名前（PLAZA_HUB_ID）を中継で先に取った端末が「まとめ役」になり、ほかの端末はまとめ役と WebRTC でつながる（星の形）。
+  // まとめ役は、みんなの棚をまとめた一覧（人気の順）を配り、受け取りの頼み・作品の中身・👍 を宛先へ回す。まとめ役が抜けたら、残った誰かが引き継ぐ。
+  const PLAZA_HUB_ID = P2P_PREFIX + "plaza-hub-1";
+  const PLAZA_MAX = 30;          // まとめ役がつなぐ人数の上限
+  const PLAZA_SHELF_MAX = 20;    // 1 人の棚に置ける作品の数
+  const PLAZA_KINDS = ["shelf", "cat", "get", "like", "pkt", "nope"];
+
+  function plazaMemberId(code) { return P2P_PREFIX + "p-" + code; }
+  const isPeer = (s) => typeof s === "string" && s.length <= 80 && /^[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)*$/.test(s);
+  const isCount = (x) => Number.isInteger(x) && x >= 0 && x <= 1000000;
+  const isW = (x) => Number.isInteger(x) && x > 0 && x <= 1000000;
+
+  /** 棚（置いた作品の番号の並び）をそろえる。 */
+  function normShelf(x) {
+    const out = [];
+    if (Array.isArray(x)) for (const n of x) if (isW(n) && out.indexOf(n) < 0 && out.length < PLAZA_SHELF_MAX) out.push(n);
+    return out;
+  }
+  /** 送った作品の 👍 と、受け取られた数（作品の番号ごと）をそろえる。 */
+  function normStats(x) {
+    const out = {};
+    if (x && typeof x === "object") {
+      for (const k of Object.keys(x)) {
+        const n = Number(k);
+        const s = x[k];
+        if (isW(n) && s && typeof s === "object") out[n] = { likes: isCount(s.likes) ? s.likes : 0, gets: isCount(s.gets) ? s.gets : 0 };
+      }
+    }
+    return out;
+  }
+  function bumpStats(stats, n, key) {
+    const out = normStats(stats);
+    const s = out[n] || { likes: 0, gets: 0 };
+    s[key] = Math.min(1000000, (s[key] || 0) + 1);
+    out[n] = s;
+    return out;
+  }
+  /** 棚に置いた作品を、広場へ出す形（番号・題・大きさ・👍・受け取られた数）にする。中身（HTML）は入れない。 */
+  function shelfItems(shelf, versions, stats) {
+    const st = normStats(stats);
+    const out = [];
+    for (const n of normShelf(shelf)) {
+      const v = (versions || []).find((x) => x && x.n === n);
+      if (!v || typeof v.html !== "string" || !v.html || v.html.length > MAX_HTML) continue;
+      const s = st[n] || { likes: 0, gets: 0 };
+      out.push({ w: n, t: String(htmlTitle(v.html) || "作品 " + n).slice(0, 80), len: v.html.length, l: s.likes, g: s.gets });
+    }
+    return out;
+  }
+  /** 人気の順（👍 を 3 点、受け取られた数を 1 点）。同じ点なら題の順。 */
+  function plazaScore(it) { return it.l * 3 + it.g; }
+  /** みんなの棚（名前 → 棚の並び）を 1 つの一覧にする。 */
+  function plazaCatalog(shelves) {
+    const out = [];
+    for (const [o, items] of shelves) for (const it of items || []) out.push({ o, w: it.w, t: it.t, len: it.len, l: it.l, g: it.g });
+    out.sort((a, b) => plazaScore(b) - plazaScore(a) || (a.t < b.t ? -1 : a.t > b.t ? 1 : 0) || a.w - b.w);
+    return out.slice(0, PLAZA_MAX * PLAZA_SHELF_MAX);
+  }
+  function cleanItem(it, withOwner) {
+    if (!it || typeof it !== "object" || !isW(it.w) || typeof it.t !== "string" || !Number.isInteger(it.len) || it.len < 1 || it.len > MAX_HTML || !isCount(it.l) || !isCount(it.g)) return null;
+    if (withOwner && !isPeer(it.o)) return null;
+    const out = { w: it.w, t: it.t.slice(0, 80), len: it.len, l: it.l, g: it.g };
+    if (withOwner) out.o = it.o;
+    return out;
+  }
+  /** 広場の知らせを読む。形のおかしいもの・大きすぎるものは断る（知らない人の端末から届くため）。 */
+  function plazaParse(raw) {
+    if (typeof raw !== "string" || raw.length > P2P_CHUNK * 7 + 2000) throw new Error("広場の知らせが大きすぎます");
+    let m;
+    try { m = JSON.parse(raw); } catch (e) { throw new Error("広場の知らせが読めません"); }
+    if (!m || typeof m !== "object" || PLAZA_KINDS.indexOf(m.k) < 0) throw new Error("広場の知らせが読めません");
+    if (m.k === "shelf") {
+      if (!Array.isArray(m.items) || m.items.length > PLAZA_SHELF_MAX) throw new Error("棚の形がおかしいです");
+      return { k: "shelf", items: m.items.map((it) => cleanItem(it, false)).filter(Boolean) };
+    }
+    if (m.k === "cat") {
+      if (!Array.isArray(m.items) || m.items.length > PLAZA_MAX * PLAZA_SHELF_MAX) throw new Error("一覧の形がおかしいです");
+      return { k: "cat", items: m.items.map((it) => cleanItem(it, true)).filter(Boolean), n: isCount(m.n) ? m.n : 0 };
+    }
+    if (!isW(m.w)) throw new Error("作品の番号がおかしいです");
+    const who = m.owner !== undefined ? m.owner : m.to !== undefined ? m.to : m.from;
+    if (!isPeer(who)) throw new Error("宛先がおかしいです");
+    const out = { k: m.k, w: m.w };
+    for (const f of ["owner", "to", "from"]) if (m[f] !== undefined) { if (!isPeer(m[f])) throw new Error("宛先がおかしいです"); out[f] = m[f]; }
+    if (m.k === "pkt") {
+      if (typeof m.d !== "string") throw new Error("作品の中身がおかしいです");
+      out.d = m.d;
+    }
+    return out;
   }
 
   // ---- 作り変えの回数とロック（Issue #41） ----
@@ -648,6 +743,7 @@
     EXPORT_MARK, exportHtml, exportFileName, htmlTitle, importCheck,
     P2P_HOST, P2P_KEY, P2P_PREFIX, P2P_ICE, P2P_CODE_CHARS, P2P_CODE_LEN, P2P_CHUNK, P2P_WAIT_MS,
     p2pCode, p2pNormCode, p2pPeerId, p2pSocketUrl, p2pPackets, p2pTake,
+    PLAZA_HUB_ID, PLAZA_MAX, PLAZA_SHELF_MAX, plazaMemberId, normShelf, normStats, bumpStats, shelfItems, plazaScore, plazaCatalog, plazaParse,
     DEFAULT_LIMIT, DEFAULT_LOCK_MIN, validLimit, validLockMin, normLock, settleLock, lockInfo, countChange, quizCut, clock,
     PRICES, DEFAULT_BUDGET, validBudget, priceOf, costOf, maxCostOf, normSpend, addSpend, budgetInfo, usd
   };

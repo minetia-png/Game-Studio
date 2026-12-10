@@ -262,11 +262,14 @@
       <button type="button" id="importBtn" title="もらった作品のファイル（.html）を選んで、作品に足す" aria-label="ファイルから作品を取り込む">📥 取り込む</button>
       <input type="file" id="importFile" accept=".html,.htm,text/html" hidden>
       <button type="button" id="p2pRecvBtn" title="相手の端末に出たコードを入れて、作品を直接受け取る" aria-label="コードで作品を受け取る">📡 コードで受け取る</button>
+      <button type="button" id="plazaBtn" title="ゲーム工房を開いている誰でも入れる広場。みんなの棚の作品を人気の順に見て受け取れる" aria-label="広場に入る">🌐 広場</button>
       <span class="note ioHint">もらった作品のファイル（.html）を足す。送るときは、下の作品の「📤 送る」</span>
     </div>
     <!-- コードで直接送る・受け取る（#157）: 送る側に出た 8 字のコードを、受ける側で入れると、端末どうしがつながって作品の HTML が届く。
          つなぎ方の受け渡しだけ、登録の要らない無料の中継（PeerJS の公開サーバー）を使う。中身は app.js が組み立てる -->
     <div id="p2pBox" class="p2pBox" data-screen="studio.p2p" hidden></div>
+    <!-- 🌐 広場（#157 の返事「1 は B」）: いまゲーム工房を開いている人の棚の作品を、人気の順（👍・受け取られた数）に並べる。中身は app.js が組み立てる -->
+    <div id="plazaBox" class="p2pBox plazaBox" data-screen="studio.plaza" hidden></div>
     <p class="note" id="ioMsg" aria-live="polite"></p>
     <p class="error" id="ioError" role="alert"></p>
     <ol id="historyList" class="history" reversed></ol>

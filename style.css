@@ -115,6 +115,13 @@ button { min-width: 44px; }
 .p2pBox .p2pQr svg { display: block; width: 100%; height: auto; border-radius: 6px; }
 .p2pBox .p2pBar { display: block; width: 100%; height: 10px; margin: 4px 0; }
 .p2pBox .p2pBar[hidden] { display: none; }
+/* 🌐 広場と 👍（#157） */
+.plazaList { list-style: none; padding: 0; margin: 6px 0; }
+.plazaList .plazaItem { border-top: 1px solid rgba(127, 127, 127, .35); padding: 8px 0; }
+.plazaList .plazaItem .head { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.plazaList .plazaItem.mine { opacity: .7; }
+.plazaList .plazaItem button { margin-top: 6px; }
+.shareStat { font-size: .9em; opacity: .85; align-self: center; }
 
 /* ---- ロックの欄・10 問テスト・演出（Issue #41） ---- */
 .row.two .field { flex: 1; min-width: 140px; }

@@ -77,6 +77,8 @@
   let lockState = C.normLock(null);     // kv "lock"（作り変えの回数とロック。Issue #41）
   let spend = C.normSpend(null);        // kv "spend"（使った金額の概算。Issue #45。初期化でも消さない）
   let quizState = Q.normState(null);    // kv "quiz"（むずかしさ・最近出した問題・点の履歴）
+  let shelf = [];                       // kv "shelf"（広場の棚に置いた作品の番号。#157）
+  let shareStats = {};                  // kv "shareStats"（送った作品の 👍 と受け取られた数。#157）
 
   const byN = (n) => (n === 0 ? BASE_VERSION : versions.find((v) => v.n === n));
   const current = () => byN(currentN) || BASE_VERSION;
@@ -99,6 +101,8 @@
     currentN = Number.isInteger(n) && byN(n) ? n : 0;
     lockState = C.normLock(await kvGet("lock"));
     quizState = Q.normState(await kvGet("quiz"));
+    shelf = C.normShelf(await kvGet("shelf"));
+    shareStats = C.normStats(await kvGet("shareStats"));
   }
 
   // ---- 画面の切り替え（quiz はタブのボタンを持たず、ロックの欄から入る） ----
@@ -729,6 +733,23 @@
       out.type = "button";
       out.addEventListener("click", () => openShare(v));
       acts.appendChild(out);
+      // 🏪 棚に置く（#157 の返事「1 は B」）: 広場にいる人が、この作品を受け取れるようにする。土台のゲームは置かない
+      if (v.n > 0) {
+        const on = shelf.indexOf(v.n) >= 0;
+        const sh = el("button", on ? "on" : "", on ? "🏪 棚から下げる" : "🏪 棚に置く");
+        sh.title = on ? "広場の棚から下げる（広場の人が受け取れなくなる）" : "広場の棚に置く（🌐 広場にいる誰でも受け取れる）";
+        sh.setAttribute("aria-label", "作品 " + v.n + (on ? " を棚から下げる" : " を広場の棚に置く"));
+        sh.type = "button";
+        sh.addEventListener("click", () => toggleShelf(v.n));
+        acts.appendChild(sh);
+      }
+      // 送った作品の 👍 と受け取られた数（#157。コードで送る・広場で数える）
+      const st = shareStats[v.n];
+      if (st && (st.likes || st.gets)) {
+        const badge = el("span", "shareStat", "👍 " + st.likes + " · 📥 " + st.gets);
+        badge.title = "👍 = ありがとうをもらった数、📥 = 受け取られた数（数はごまかせるので目安）";
+        acts.appendChild(badge);
+      }
       li.appendChild(acts);
       ol.appendChild(li);
     }
@@ -983,11 +1004,19 @@
           const dc = e.channel;
           s.dc = dc;
           dc.onmessage = (ev) => {
-            if (ev.data === JSON.stringify({ t: "ok" })) {
+            if (ev.data === JSON.stringify({ t: "ok" }) && !s.finished) {
               s.finished = true;
-              ui.status.textContent = "✅ 届きました（相手の端末で作品に足すかを確かめています）";
+              bumpStat(v.n, "gets");
+              ui.status.textContent = "✅ 届きました。相手の 👍 ありがとう を少し待ちます（閉じてもかまいません）";
               ui.close.textContent = "閉じる";
-              setTimeout(() => { if (p2p === s) p2pStop(); }, 1500);
+              try { s.ws.close(); } catch (e) { /* もう中継は要らない */ }
+              // 👍 ありがとう（#157 の返事「2 はおすすめ」）: 届いたあと 100 秒まで、つないだまま待つ
+              s.timers.push(setTimeout(() => { if (p2p === s) p2pStop(); }, 100000));
+            } else if (ev.data === JSON.stringify({ t: "like" }) && s.finished && !s.liked) {
+              s.liked = true;
+              bumpStat(v.n, "likes");
+              ui.status.textContent = "👍 ありがとう が届きました！";
+              s.timers.push(setTimeout(() => { if (p2p === s) p2pStop(); }, 1500));
             }
           };
           dc.onopen = () => { p2pPump(s, dc, packets, ui).catch((e) => p2pFail(s, ui, e)); };
@@ -1095,19 +1124,465 @@
   async function p2pGot(s, ui, st) {
     s.finished = true;
     try { s.dc.send(JSON.stringify({ t: "ok" })); } catch (e) { /* 何もしない */ }
-    setTimeout(() => { if (p2p === s) p2pStop(); }, 1500);
+    try { s.ws.close(); } catch (e) { /* もう中継は要らない */ }
+    // 👍 ありがとう を送れるように、90 秒まではつないだままにする（#157 の返事「2 はおすすめ」）
+    s.timers.push(setTimeout(() => { if (p2p === s) p2pStop(); }, 90000));
     ui.close.textContent = "閉じる";
     try {
       const got = C.importCheck(st.html, st.title || "コードで受け取った作品");
-      if (!confirm(IMPORT_ASK(got.title, "作品"))) { ui.status.textContent = "やめました（作品には足していません）"; return; }
+      if (!confirm(IMPORT_ASK(got.title, "作品"))) { ui.status.textContent = "やめました（作品には足していません）"; if (p2p === s) p2pStop(); return; }
       const r = await addImported(got, "コードで直接受け取った作品");
       ui.status.textContent = "✅ 作品 " + r.v.n + " として足しました。「▶ 遊ぶ」で遊べます";
       if (r.saveErr) ui.err.textContent = "⚠️ この端末に保存できませんでした（開いている間だけ遊べます）: " + String((r.saveErr && r.saveErr.message) || r.saveErr);
+      ui.body.appendChild(likeButton(() => {
+        if (p2p !== s || !s.dc || s.dc.readyState !== "open") return false;
+        s.dc.send(JSON.stringify({ t: "like" }));
+        s.timers.push(setTimeout(() => { if (p2p === s) p2pStop(); }, 1500));
+        return true;
+      }));
     } catch (e) {
       ui.status.textContent = "";
       ui.err.textContent = "取り込めませんでした: " + ((e && e.message) || e);
+      if (p2p === s) p2pStop();
     }
   }
+  // 👍 ありがとう のボタン（コードで受け取ったとき・広場で受け取ったとき）。send が false を返したら、もう届けられない
+  function likeButton(send) {
+    const b = el("button", "likeBtn", "👍 ありがとう を送る");
+    b.type = "button";
+    b.title = "作った人に「ありがとう」を届ける（作品に 👍 の数が付く）";
+    b.addEventListener("click", () => {
+      let ok = false;
+      try { ok = send(); } catch (e) { ok = false; }
+      b.disabled = true;
+      b.textContent = ok ? "👍 送りました" : "相手との通信が切れていて送れませんでした";
+    });
+    return b;
+  }
+  async function bumpStat(n, key) {
+    if (!Number.isInteger(n) || n <= 0) return;
+    shareStats = C.bumpStats(shareStats, n, key);
+    try { await kvPut("shareStats", shareStats); } catch (e) { /* 保存できなくても数は開いている間だけ残る */ }
+    if (shownTab === "history") fillHistory();
+    plazaShelfChanged();   // 広場にいれば、棚の 👍 と数を配り直す
+  }
+  async function toggleShelf(n) {
+    const on = shelf.indexOf(n) >= 0;
+    if (!on && shelf.length >= C.PLAZA_SHELF_MAX) { $("ioError").textContent = "棚に置けるのは " + C.PLAZA_SHELF_MAX + " 作品までです"; return; }
+    if (!on && !(await kvGet("plazaOk")) && !confirm(PLAZA_ASK)) return;
+    if (!on) await kvPut("plazaOk", true).catch(() => {});
+    shelf = on ? shelf.filter((x) => x !== n) : shelf.concat([n]);
+    try { await kvPut("shelf", shelf); } catch (e) { /* 開いている間だけ */ }
+    $("ioError").textContent = "";
+    $("ioMsg").textContent = on ? "🏪 作品 " + n + " を棚から下げました" : "🏪 作品 " + n + " を棚に置きました。🌐 広場に入っている間、誰でも受け取れます";
+    fillHistory();
+    plazaShelfChanged();
+  }
+
+  // ---- 🌐 広場（#157 の返事「1 は B」。core.js の「広場」の決まり） ----
+  // ゲーム工房を開いている誰でも入れる。作品を置いておくサーバーは無く、いま広場にいる人の棚の作品だけが見える。
+  // 中継（PeerJS の公開サーバー）で決まった名前を先に取った端末がまとめ役になり、ほかの端末はまとめ役と WebRTC でつながる。
+  // まとめ役は、棚の一覧（人気の順）を配り、受け取りの頼み・作品の中身・👍 を宛先へ回す（作品の中身はまとめ役の端末を通る）。
+  // 届いた作品は、ファイルの取り込みと同じ確かめ（importCheck と確かめの窓）を通してから足す。
+  const PLAZA_ASK = "🌐 広場について\n\n広場では、ゲーム工房を開いている知らない人と作品をやり取りします。\n・棚に置いた作品は、広場にいる誰でも受け取れます（作品の中身は、まとめ役の人の端末も通ります）。\n・受け取った作品は、遊べば中身が分かるので、人に見られて困るものは置かないでください。\n・知らない人の作品で、API キーやパスワードを聞かれても入れないでください。\n・👍 や受け取られた数は、ごまかせるので目安です。\n\n使いますか？";
+  let plaza = null;
+
+  function relaySocket(id, onMsg, onClose) {
+    const r = { ws: new WebSocket(C.p2pSocketUrl(id, C.p2pCode(rand))), chain: Promise.resolve(), timer: 0, closed: false };
+    r.send = (type, dst, payload) => { if (r.ws.readyState === 1) r.ws.send(JSON.stringify({ type, dst, payload })); };
+    r.ws.onopen = () => { r.timer = setInterval(() => { if (r.ws.readyState === 1) r.ws.send(JSON.stringify({ type: "HEARTBEAT" })); }, 5000); };
+    r.ws.onmessage = (ev) => {
+      let m;
+      try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (!m || typeof m !== "object") return;
+      r.chain = r.chain.then(() => (r.closed ? null : onMsg(m))).catch((e) => plazaLost((e && e.message) || String(e)));
+    };
+    r.ws.onclose = () => { clearInterval(r.timer); if (!r.closed) { r.closed = true; onClose(); } };
+    r.close = () => { r.closed = true; clearInterval(r.timer); try { r.ws.close(); } catch (e) { /* 何もしない */ } };
+    return r;
+  }
+  function closeLink(l) {
+    if (!l) return;
+    try { if (l.dc) l.dc.close(); } catch (e) { /* 何もしない */ }
+    try { if (l.pc) l.pc.close(); } catch (e) { /* 何もしない */ }
+  }
+  function plazaReset(P) {
+    for (const t of P.timers) { clearTimeout(t); clearInterval(t); }
+    P.timers = [];
+    P.castTimer = 0;
+    if (P.ws) P.ws.close();
+    P.ws = null;
+    closeLink(P.hubLink);
+    P.hubLink = null;
+    for (const l of P.links.values()) closeLink(l);
+    P.links.clear();
+    P.shelves.clear();
+    P.hub = false;
+    P.recv.clear();
+  }
+  function plazaClose() {
+    const P = plaza;
+    plaza = null;
+    if (P) { P.closed = true; plazaReset(P); }
+    const box = $("plazaBox");
+    box.hidden = true;
+    box.textContent = "";
+  }
+  function plazaLost(why) {
+    const P = plaza;
+    if (!P || P.closed) return;
+    plazaReset(P);
+    P.closed = true;
+    plaza = null;
+    P.ui.status.textContent = "";
+    P.ui.err.textContent = "⚠️ " + why + "。もう一度「🌐 広場」を押してください";
+    P.ui.list.textContent = "";
+    P.ui.leave.textContent = "閉じる";
+  }
+  function plazaPc(P, peer, r) {
+    const pc = new RTCPeerConnection({ iceServers: C.P2P_ICE });
+    pc.onicecandidate = (e) => { if (e.candidate) r.send("CANDIDATE", peer, { candidate: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate }); };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState !== "failed" || plaza !== P) return;
+      if (P.hub) hubDrop(peer);
+      else plazaRejoin();
+    };
+    return pc;
+  }
+
+  async function plazaOpen() {
+    if (plaza) return;
+    if (!(await kvGet("plazaOk")) && !confirm(PLAZA_ASK)) return;
+    await kvPut("plazaOk", true).catch(() => {});
+    const box = $("plazaBox");
+    box.textContent = "";
+    box.hidden = false;
+    box.appendChild(el("b", "p2pTitle", "🌐 広場"));
+    const status = el("p", "note p2pStatus");
+    status.setAttribute("aria-live", "polite");
+    const err = el("p", "error");
+    err.setAttribute("role", "alert");
+    const hint = el("p", "note", "");
+    const list = el("ol", "plazaList");
+    const leave = el("button", "", "🚪 広場を出る");
+    leave.type = "button";
+    leave.addEventListener("click", plazaClose);
+    box.appendChild(status);
+    box.appendChild(hint);
+    box.appendChild(list);
+    box.appendChild(err);
+    box.appendChild(leave);
+    try { box.scrollIntoView({ block: "nearest" }); } catch (e) { /* 何もしない */ }
+    if (typeof RTCPeerConnection === "undefined" || typeof WebSocket === "undefined" || !window.crypto || !crypto.getRandomValues) {
+      err.textContent = "⚠️ この端末のブラウザでは使えません";
+      leave.textContent = "閉じる";
+      return;
+    }
+    plaza = {
+      me: "", hub: false, ws: null, hubLink: null, links: new Map(), shelves: new Map(), cat: [], people: 0,
+      recv: new Map(), got: new Set(), liked: new Set(), gave: new Set(), thanked: new Set(), sendChain: Promise.resolve(),
+      timers: [], closed: false, tries: 0, ui: { status, err, hint, list, leave }
+    };
+    plazaHint();
+    plazaJoin();
+  }
+  function plazaHint() {
+    if (!plaza) return;
+    plaza.ui.hint.textContent = shelf.length
+      ? "🏪 あなたの棚：" + shelf.length + " 作品（さくひん の各作品の「🏪 棚に置く」「🏪 棚から下げる」で変えられます）"
+      : "🏪 あなたの棚は空です。さくひん の作品の「🏪 棚に置く」で、広場の人に作品を渡せます";
+  }
+  // まず まとめ役の名前で入ってみる。もう使われていたら（ID-TAKEN）、まとめ役がいるので、自分の名前で入ってつなぐ
+  function plazaJoin() {
+    const P = plaza;
+    if (!P || P.closed) return;
+    P.ui.status.textContent = "広場を探しています…";
+    const r = relaySocket(C.PLAZA_HUB_ID, async (m) => {
+      if (plaza !== P) return;
+      if (m.type === "OPEN") {
+        P.hub = true;
+        P.me = C.PLAZA_HUB_ID;
+        P.tries = 0;
+        P.ui.status.textContent = "広場に入りました（あなたが まとめ役 です。この画面を開いている間、みんなの棚の一覧を配ります）";
+        plazaShelfChanged();
+        hubBroadcast();
+        return;
+      }
+      if (m.type === "ID-TAKEN") { r.close(); plazaAsMember(); return; }
+      if (m.type === "ERROR") throw p2pServerError(m);
+      if (P.hub) await hubSignal(m);
+    }, () => {
+      if (plaza !== P || P.ws !== r) return;
+      if (P.hub) plazaRejoin();
+      else plazaAsMember();   // ID-TAKEN のあと中継が閉じたときもここへ来る（plazaAsMember が 2 度目を断る）
+    });
+    P.ws = r;
+  }
+  function plazaAsMember() {
+    const P = plaza;
+    if (!P || P.closed || (P.ws && P.ws.member)) return;
+    P.hub = false;
+    P.me = C.plazaMemberId(C.p2pCode(rand));
+    const r = relaySocket(P.me, async (m) => {
+      if (plaza !== P) return;
+      if (m.type === "OPEN") {
+        const pc = plazaPc(P, C.PLAZA_HUB_ID, r);
+        const dc = pc.createDataChannel("plaza", { ordered: true });
+        P.hubLink = { pc, dc };
+        dc.onopen = () => {
+          if (plaza !== P) return;
+          P.tries = 0;
+          P.ui.status.textContent = "広場に入りました";
+          plazaShelfChanged();
+        };
+        dc.onmessage = (ev) => plazaFromHub(ev.data);
+        dc.onclose = () => { if (plaza === P && P.hubLink && P.hubLink.dc === dc) plazaRejoin(); };
+        await pc.setLocalDescription(await pc.createOffer());
+        r.send("OFFER", C.PLAZA_HUB_ID, { sdp: descOf(pc) });
+        P.ui.status.textContent = "まとめ役につないでいます…";
+        P.timers.push(setTimeout(() => { if (plaza === P && P.hubLink && P.hubLink.dc === dc && dc.readyState !== "open") plazaRejoin(); }, 30000));
+        return;
+      }
+      if (m.src !== C.PLAZA_HUB_ID) { if (m.type === "ERROR" || m.type === "ID-TAKEN") throw p2pServerError(m); return; }
+      if (m.type === "ANSWER" && P.hubLink && m.payload && m.payload.sdp) { await P.hubLink.pc.setRemoteDescription(m.payload.sdp); return; }
+      if (m.type === "CANDIDATE" && P.hubLink && m.payload && m.payload.candidate) { try { await P.hubLink.pc.addIceCandidate(m.payload.candidate); } catch (e) { /* 飛ばす */ } return; }
+      if ((m.type === "EXPIRE" || m.type === "LEAVE") && !(P.hubLink && P.hubLink.dc.readyState === "open")) plazaRejoin();   // まとめ役が抜けた
+    }, () => {
+      // まとめ役とつながったあとは、中継が切れてもかまわない
+      if (plaza === P && P.ws === r && !(P.hubLink && P.hubLink.dc.readyState === "open")) plazaRejoin();
+    });
+    r.member = true;
+    P.ws = r;
+  }
+  // まとめ役が抜けた・つながらない: みんなを外して、少し待ってから入り直す（誰か 1 人がまとめ役を引き継ぐ）
+  function plazaRejoin() {
+    const P = plaza;
+    if (!P || P.closed) return;
+    P.tries++;
+    plazaReset(P);
+    plazaRender();
+    if (P.tries > 6) { plazaLost("広場につながりませんでした（中継が混んでいるか、回線の組み合わせでつながらない見込み）"); return; }
+    P.ui.status.textContent = "まとめ役が抜けたか、つながりませんでした。入り直しています…（" + P.tries + " 回目）";
+    P.timers.push(setTimeout(() => { if (plaza === P && !P.closed) plazaJoin(); }, 500 + Math.random() * 3000));
+  }
+
+  // ---- まとめ役のしごと ----
+  async function hubSignal(m) {
+    const P = plaza;
+    const from = String(m.src || "");
+    if (m.type === "OFFER") {
+      if (from.indexOf(C.P2P_PREFIX + "p-") !== 0 || P.links.has(from) || P.links.size >= C.PLAZA_MAX || !m.payload || !m.payload.sdp) return;
+      const pc = plazaPc(P, from, P.ws);
+      const link = { pc, dc: null };
+      P.links.set(from, link);
+      pc.ondatachannel = (e) => {
+        link.dc = e.channel;
+        link.dc.onopen = () => hubBroadcast();
+        link.dc.onmessage = (ev) => hubHandle(from, ev.data);
+        link.dc.onclose = () => hubDrop(from);
+      };
+      await pc.setRemoteDescription(m.payload.sdp);
+      await pc.setLocalDescription(await pc.createAnswer());
+      P.ws.send("ANSWER", from, { sdp: descOf(pc) });
+      P.timers.push(setTimeout(() => { if (plaza === P && P.links.get(from) === link && !(link.dc && link.dc.readyState === "open")) hubDrop(from); }, 30000));
+      return;
+    }
+    if (m.type === "CANDIDATE") {
+      const l = P.links.get(from);
+      if (l && m.payload && m.payload.candidate) { try { await l.pc.addIceCandidate(m.payload.candidate); } catch (e) { /* 飛ばす */ } }
+      return;
+    }
+    if (m.type === "LEAVE" || m.type === "EXPIRE") hubDrop(from);
+  }
+  function hubDrop(peer) {
+    const P = plaza;
+    if (!P || !P.hub) return;
+    const l = P.links.get(peer);
+    if (!l) return;
+    P.links.delete(peer);
+    P.shelves.delete(peer);
+    closeLink(l);
+    hubBroadcast();
+  }
+  // 宛先へ 1 つ届ける（自分あてならそのまま読む）
+  function hubDeliver(peer, obj) {
+    const P = plaza;
+    if (!P || !P.hub) return;
+    const raw = JSON.stringify(obj);
+    if (peer === P.me) { plazaFromHub(raw); return; }
+    const l = P.links.get(peer);
+    if (l && l.dc && l.dc.readyState === "open") { try { l.dc.send(raw); } catch (e) { hubDrop(peer); } }
+  }
+  // 一覧を配る（続けて変わったときは 0.3 秒まとめる）
+  function hubBroadcast() {
+    const P = plaza;
+    if (!P || !P.hub || P.castTimer) return;
+    P.castTimer = setTimeout(() => {
+      P.castTimer = 0;
+      if (plaza !== P) return;
+      const msg = { k: "cat", items: C.plazaCatalog(P.shelves), n: P.links.size + 1 };
+      hubDeliver(P.me, msg);
+      for (const peer of P.links.keys()) hubDeliver(peer, msg);
+    }, 300);
+    P.timers.push(P.castTimer);
+  }
+  function hubHandle(from, raw) {
+    const P = plaza;
+    if (!P || !P.hub) return;
+    let m;
+    try { m = C.plazaParse(raw); } catch (e) { return; }
+    if (m.k === "shelf") { P.shelves.set(from, m.items); hubBroadcast(); return; }
+    if ((m.k === "get" || m.k === "like") && m.owner && P.shelves.has(m.owner) && m.owner !== from) { hubDeliver(m.owner, { k: m.k, from, w: m.w }); return; }
+    if ((m.k === "pkt" || m.k === "nope") && m.to && (m.to === P.me || P.links.has(m.to))) {
+      const out = { k: m.k, from, w: m.w };
+      if (m.k === "pkt") out.d = m.d;
+      hubDeliver(m.to, out);
+    }
+  }
+
+  // ---- 広場の人（まとめ役も）のしごと ----
+  // まとめ役へ送る（自分がまとめ役ならそのまま読む）。作品の中身は送り待ちがたまったら減るまで待つ
+  async function toHub(obj) {
+    const P = plaza;
+    if (!P || P.closed) return false;
+    const raw = JSON.stringify(obj);
+    if (P.hub) { hubHandle(P.me, raw); return true; }
+    const dc = P.hubLink && P.hubLink.dc;
+    if (!dc || dc.readyState !== "open") return false;
+    if (dc.bufferedAmount > 1024 * 1024) {
+      dc.bufferedAmountLowThreshold = 256 * 1024;
+      await new Promise((ok) => { dc.onbufferedamountlow = () => { dc.onbufferedamountlow = null; ok(); }; });
+    }
+    if (dc.readyState !== "open") return false;
+    dc.send(raw);
+    return true;
+  }
+  function plazaShelfChanged() {
+    plazaHint();
+    if (!plaza || plaza.closed) return;
+    toHub({ k: "shelf", items: C.shelfItems(shelf, versions, shareStats) });
+  }
+  function plazaFromHub(raw) {
+    const P = plaza;
+    if (!P || P.closed) return;
+    let m;
+    try { m = C.plazaParse(raw); } catch (e) { return; }
+    if (m.k === "cat") { P.cat = m.items; P.people = m.n; plazaRender(); return; }
+    if (m.k === "get" && m.from) { P.sendChain = P.sendChain.then(() => plazaGive(P, m.from, m.w)).catch(() => {}); return; }
+    if (m.k === "like" && m.from) {
+      // 👍 は、その作品を実際に渡した相手から、1 回だけ数える
+      const key = m.from + ":" + m.w;
+      if (P.gave.has(key) && !P.thanked.has(key)) { P.thanked.add(key); bumpStat(m.w, "likes"); }
+      return;
+    }
+    if (m.k === "nope" && m.from) { plazaRecvFail(P, m.from + ":" + m.w, "その作品は、もう棚にありません"); return; }
+    if (m.k === "pkt" && m.from) {
+      const key = m.from + ":" + m.w;
+      const r = P.recv.get(key);
+      if (!r) return;   // 頼んでいない作品は受けない
+      try {
+        r.st = C.p2pTake(r.st, m.d);
+        if (r.st.head) r.pct = Math.round((100 * r.st.got) / r.st.head.len);
+        if (r.st.done) { P.recv.delete(key); plazaGot(P, key, r); }
+        else plazaRender();
+      } catch (e) { plazaRecvFail(P, key, (e && e.message) || String(e)); }
+    }
+  }
+  // 頼まれた作品を、切って順にまとめ役へ送る（棚に置いた作品だけ）
+  async function plazaGive(P, to, w) {
+    if (plaza !== P) return;
+    const v = shelf.indexOf(w) >= 0 ? byN(w) : null;
+    if (!v || typeof v.html !== "string" || !v.html) { await toHub({ k: "nope", to, w }); return; }
+    const packets = C.p2pPackets(v.html, C.htmlTitle(v.html) || C.versionLabel(v));
+    for (const d of packets) {
+      if (plaza !== P) return;
+      if (!(await toHub({ k: "pkt", to, w, d }))) return;
+    }
+    const key = to + ":" + w;
+    if (!P.gave.has(key)) { P.gave.add(key); bumpStat(w, "gets"); }
+  }
+  function plazaRecvFail(P, key, why) {
+    const r = P.recv.get(key);
+    P.recv.delete(key);
+    if (r) r.err = why;
+    P.errs = P.errs || new Map();
+    P.errs.set(key, why);
+    plazaRender();
+  }
+  function plazaAsk(it) {
+    const P = plaza;
+    if (!P || P.closed) return;
+    const key = it.o + ":" + it.w;
+    if (P.recv.has(key)) return;
+    if (P.errs) P.errs.delete(key);
+    P.recv.set(key, { st: null, pct: 0, it });
+    plazaRender();
+    toHub({ k: "get", owner: it.o, w: it.w });
+    // 60 秒たっても届き終わらなければ、やめる
+    P.timers.push(setTimeout(() => { if (plaza === P && P.recv.has(key)) plazaRecvFail(P, key, "届きませんでした（作った人が広場を出たかもしれません）"); }, 60000));
+  }
+  async function plazaGot(P, key, r) {
+    try {
+      const got = C.importCheck(r.st.html, r.st.title || r.it.t || "広場で受け取った作品");
+      if (!confirm(IMPORT_ASK(got.title, "作品（広場で知らない人からもらうもの）"))) { plazaRender(); return; }
+      const res = await addImported(got, "🌐 広場で受け取った作品");
+      P.got.add(key);
+      $("ioMsg").textContent = "✅ 作品 " + res.v.n + " として足しました。「▶ 遊ぶ」で遊べます";
+      if (res.saveErr) $("ioError").textContent = "⚠️ この端末に保存できませんでした（開いている間だけ遊べます）";
+    } catch (e) {
+      P.errs = P.errs || new Map();
+      P.errs.set(key, "取り込めませんでした: " + ((e && e.message) || e));
+    }
+    plazaRender();
+  }
+  // 一覧を描く（人気の順。まとめ役が並べた順のまま）
+  function plazaRender() {
+    const P = plaza;
+    if (!P) return;
+    const list = P.ui.list;
+    list.textContent = "";
+    const others = P.cat.filter((it) => it.o !== P.me);
+    if (P.people) P.ui.status.textContent = "🌐 いま広場に " + P.people + " 人" + (P.hub ? "（あなたが まとめ役）" : "") + "・棚の作品 " + P.cat.length;
+    if (!P.cat.length) { list.appendChild(el("li", "note", P.people ? "まだ誰も棚に作品を置いていません" : "")); return; }
+    let rank = 0;
+    for (const it of P.cat) {
+      rank++;
+      const key = it.o + ":" + it.w;
+      const mine = it.o === P.me;
+      const li = el("li", "plazaItem" + (mine ? " mine" : ""));
+      const head = el("div", "head");
+      head.appendChild(el("b", "", (rank <= 3 && C.plazaScore(it) > 0 ? ["🥇", "🥈", "🥉"][rank - 1] + " " : "") + it.t));
+      head.appendChild(el("span", "when", "👍 " + it.l + " · 📥 " + it.g + " · " + Math.max(1, Math.round(it.len / 1024)) + " KB" + (mine ? " · あなたの作品" : "")));
+      li.appendChild(head);
+      if (!mine) {
+        const r = P.recv.get(key);
+        const err = P.errs && P.errs.get(key);
+        if (r) {
+          const bar = el("progress", "p2pBar");
+          bar.max = 100;
+          bar.value = r.pct || 0;
+          li.appendChild(bar);
+        } else if (P.got.has(key)) {
+          li.appendChild(P.liked.has(key) ? el("span", "note", "👍 送りました") : likeButton(() => {
+            if (plaza !== P) return false;
+            P.liked.add(key);
+            toHub({ k: "like", owner: it.o, w: it.w });
+            setTimeout(plazaRender, 0);
+            return true;
+          }));
+        } else {
+          const b = el("button", "", "📥 受け取る");
+          b.type = "button";
+          b.addEventListener("click", () => plazaAsk(it));
+          li.appendChild(b);
+        }
+        if (err) li.appendChild(el("p", "error", err));
+      }
+      list.appendChild(li);
+    }
+    if (!others.length) list.appendChild(el("li", "note", "ほかの人の作品は、まだありません"));
+  }
+  $("plazaBtn").addEventListener("click", () => plazaOpen());
   $("p2pRecvBtn").addEventListener("click", () => p2pRecv());
   // 送る側の QR コード・リンク（#get=<コード>）から開いたら、さくひん へ移って受け取りを始める。コードは住所から消す
   function p2pFromLink() {
@@ -1185,6 +1660,9 @@
       currentN = 0;
       lockState = C.normLock(null);
       quizState = Q.normState(null);
+      shelf = [];
+      shareStats = {};
+      plazaClose();   // 広場にいたら出る（棚が空になるため。#157）
       fillSettings();
       $("settingsMsg").textContent = "✅ はじめの状態に戻しました";
     } catch (err) {
