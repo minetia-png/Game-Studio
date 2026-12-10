@@ -5,7 +5,8 @@
 <!-- 通信先は Anthropic の API と、このページを配った同じ住所だけ（connect-src。同じ住所は「最新か確かめる」で自分の sw.js を読むため。#44 の返事）。
      ゲームの中身は srcdoc の iframe なので、このページの決まりを受け継ぐ。
      AI が書くゲームはインラインの script・style なので、'unsafe-inline' を許す（中身は allow-same-origin なしの sandbox で隔てる）。 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.anthropic.com; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<!-- wss://0.peerjs.com は「📡 コードで送る・受け取る」（#157）のつなぎ方の受け渡しだけに使う、登録の要らない無料の中継。作品の中身は端末どうしの直接の通信（WebRTC）で送る -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.anthropic.com wss://0.peerjs.com;script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <!-- 拡大しない（#67）: 続けて押すと iPhone がダブルタップで拡大し、戻らない・タブの下に空白が出るため。拡大を止めるのは style.css の touch-action と合わせて -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#5e3a17">
@@ -260,8 +261,12 @@
     <div class="row ioRow" data-screen="studio.io">
       <button type="button" id="importBtn" title="もらった作品のファイル（.html）を選んで、作品に足す" aria-label="ファイルから作品を取り込む">📥 取り込む</button>
       <input type="file" id="importFile" accept=".html,.htm,text/html" hidden>
-      <span class="note ioHint">もらった作品のファイル（.html）を足す。送るときは、下の作品の「📤 送る」</span>
+      <button type="button" id="p2pRecvBtn" title="相手の端末に出たコードを入れて、作品を直接受け取る" aria-label="コードで作品を受け取る">📡 コードで受け取る</button>
+      <span class="note ioHint">もらった作品のファイル（.html）を足す。送るときは、下の作品の「📤 送る」か「📡 コードで送る」</span>
     </div>
+    <!-- コードで直接送る・受け取る（#157）: 送る側に出た 8 字のコードを、受ける側で入れると、端末どうしがつながって作品の HTML が届く。
+         つなぎ方の受け渡しだけ、登録の要らない無料の中継（PeerJS の公開サーバー）を使う。中身は app.js が組み立てる -->
+    <div id="p2pBox" class="p2pBox" data-screen="studio.p2p" hidden></div>
     <p class="note" id="ioMsg" aria-live="polite"></p>
     <p class="error" id="ioError" role="alert"></p>
     <ol id="historyList" class="history" reversed></ol>

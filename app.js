@@ -728,6 +728,13 @@
       out.type = "button";
       out.addEventListener("click", () => exportVersion(v));
       acts.appendChild(out);
+      // 📡 コードで送る（#157）: コードを出して待ち、相手が入れたら端末どうしで直接送る
+      const beam = el("button", "", "📡 コードで送る");
+      beam.title = "コードを出して、相手の端末へ直接送る（相手は さくひん の「📡 コードで受け取る」にコードを入れる）";
+      beam.setAttribute("aria-label", "作品 " + v.n + " をコードで直接送る");
+      beam.type = "button";
+      beam.addEventListener("click", () => p2pSend(v));
+      acts.appendChild(beam);
       li.appendChild(acts);
       ol.appendChild(li);
     }
@@ -777,24 +784,275 @@
       // 字にする前に大きさを見る（UTF-8 は 1 字が 3 バイトまで。大きなファイルを丸ごと読まない）
       if (f.size > C.MAX_HTML * 3) throw new Error("ファイルが大きすぎます（2 MB まで）");
       const got = C.importCheck(await f.text(), f.name);
-      if (!confirm("「" + got.title + "」を作品に足しますか？\n\n知っている人からもらったファイルだけを取り込んでください。ゲームの中で API キーやパスワードを聞かれても、入れないでください。")) { msg.textContent = "やめました"; return; }
-      if (busy) throw new Error("AI が作っている間は取り込めません。できあがってから、もう一度選んでください");
-      const v = C.makeVersion(C.nextN(versions), {
-        at: new Date().toISOString(), model: "", mode: "import", from: null,
-        instruction: "📥 " + got.title, note: "ファイルから取り込んだ作品（" + String(f.name || "").slice(0, 80) + "）", html: got.html
-      });
-      versions.push(v);
-      // この端末に保存できなくても（容量など）、開いている間は遊べる（AI が作ったときと同じ。#82）
-      let saveErr = null;
-      try { await putVersion(v); } catch (e) { saveErr = e; }
-      try { await setCurrent(v.n); } catch (e) { saveErr = saveErr || e; }
-      fillHistory();
-      msg.textContent = "✅ 作品 " + v.n + " として足しました。「▶ 遊ぶ」で遊べます";
-      if (saveErr) $("ioError").textContent = "⚠️ この端末に保存できませんでした（開いている間だけ遊べます）: " + String((saveErr && saveErr.message) || saveErr);
+      if (!confirm(IMPORT_ASK(got.title, "ファイル"))) { msg.textContent = "やめました"; return; }
+      const r = await addImported(got, "ファイルから取り込んだ作品（" + String(f.name || "").slice(0, 80) + "）");
+      msg.textContent = "✅ 作品 " + r.v.n + " として足しました。「▶ 遊ぶ」で遊べます";
+      if (r.saveErr) $("ioError").textContent = "⚠️ この端末に保存できませんでした（開いている間だけ遊べます）: " + String((r.saveErr && r.saveErr.message) || r.saveErr);
     } catch (e) {
       $("ioError").textContent = "取り込めませんでした: " + ((e && e.message) || e);
     }
   });
+  const IMPORT_ASK = (title, what) => "「" + title + "」を作品に足しますか？\n\n知っている人からもらった" + what + "だけを取り込んでください。ゲームの中で API キーやパスワードを聞かれても、入れないでください。";
+
+  // 取り込んだ作品を足す（ファイルから #125・コードから #157 の共通）。足した作品を遊ぶ作品にする。
+  async function addImported(got, note) {
+    if (busy) throw new Error("AI が作っている間は取り込めません。できあがってから、もう一度やってください");
+    const v = C.makeVersion(C.nextN(versions), {
+      at: new Date().toISOString(), model: "", mode: "import", from: null,
+      instruction: "📥 " + got.title, note: note, html: got.html
+    });
+    versions.push(v);
+    // この端末に保存できなくても（容量など）、開いている間は遊べる（AI が作ったときと同じ。#82）
+    let saveErr = null;
+    try { await putVersion(v); } catch (e) { saveErr = e; }
+    try { await setCurrent(v.n); } catch (e) { saveErr = saveErr || e; }
+    fillHistory();
+    return { v, saveErr };
+  }
+
+  // ---- コードで直接送る・受け取る（#157） ----
+  // 送る側は 8 字のコードを出して待ち、受ける側がそのコードを入れると、端末どうしが WebRTC のデータの通り道でつながって作品の HTML が届く。
+  // つなぎ方の情報（SDP・候補）の受け渡しだけ、登録の要らない無料の中継（PeerJS の公開サーバー。core.js の P2P_HOST）に WebSocket で頼む。
+  // 中継に渡るのは、中継の上での名前（コードを含む）とつなぎ方の情報だけで、作品の中身・指示・API キーは渡らない。
+  // 作品の中身は端末どうしで直接届く（つながらない回線の組み合わせでは、PeerJS の公開の TURN が暗号のまま中継する）。
+  // 受けた作品は、ファイルの「📥 取り込む」と同じ確かめ（importCheck と確かめの窓）を通してから足す。
+  let p2p = null;   // いま開いている 1 つ
+  const rand = (buf) => crypto.getRandomValues(buf);
+
+  function p2pStop() {
+    const s = p2p;
+    p2p = null;
+    if (!s) return;
+    s.closed = true;
+    for (const t of s.timers) { clearTimeout(t); clearInterval(t); }
+    try { if (s.dc) s.dc.close(); } catch (e) { /* 何もしない */ }
+    try { if (s.pc) s.pc.close(); } catch (e) { /* 何もしない */ }
+    try { if (s.ws) s.ws.close(); } catch (e) { /* 何もしない */ }
+  }
+  function p2pFail(s, ui, e) {
+    if (!s || s.closed || p2p !== s) return;
+    ui.status.textContent = "";
+    ui.err.textContent = "⚠️ " + ((e && e.message) || e);
+    ui.close.textContent = "閉じる";
+    p2pStop();
+  }
+  function p2pPanel(title) {
+    const box = $("p2pBox");
+    box.textContent = "";
+    box.hidden = false;
+    box.appendChild(el("b", "p2pTitle", title));
+    const body = el("div", "p2pBody");
+    const status = el("p", "note p2pStatus");
+    status.setAttribute("aria-live", "polite");
+    const err = el("p", "error");
+    err.setAttribute("role", "alert");
+    const close = el("button", "", "✖ やめる");
+    close.type = "button";
+    close.addEventListener("click", () => { p2pStop(); box.hidden = true; box.textContent = ""; });
+    box.appendChild(body);
+    box.appendChild(status);
+    box.appendChild(err);
+    box.appendChild(close);
+    try { box.scrollIntoView({ block: "nearest" }); } catch (e) { /* 何もしない */ }
+    return { body, status, err, close };
+  }
+  function p2pReady(ui) {
+    if (typeof RTCPeerConnection === "undefined" || typeof WebSocket === "undefined" || !window.crypto || !crypto.getRandomValues) {
+      ui.err.textContent = "⚠️ この端末のブラウザでは使えません。「📤 送る」でファイルを渡してください";
+      ui.close.textContent = "閉じる";
+      return false;
+    }
+    return true;
+  }
+  // 中継につなぐ。届いた知らせは 1 つずつ順に onMsg へ渡す（答えを置く前に候補が届いても、順に足せるように）
+  function p2pSession(myId, ui, onMsg) {
+    const s = { ws: null, pc: null, dc: null, timers: [], closed: false, linked: false, finished: false, peer: "", chain: Promise.resolve() };
+    p2p = s;
+    const ws = new WebSocket(C.p2pSocketUrl(myId, C.p2pCode(rand)));
+    s.ws = ws;
+    s.send = (type, dst, payload) => { if (ws.readyState === 1) ws.send(JSON.stringify({ type, dst, payload })); };
+    ws.onopen = () => { s.timers.push(setInterval(() => { if (ws.readyState === 1) ws.send(JSON.stringify({ type: "HEARTBEAT" })); }, 5000)); };
+    ws.onmessage = (ev) => {
+      let m;
+      try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (!m || typeof m !== "object") return;
+      s.chain = s.chain.then(() => (s.closed ? null : onMsg(m))).catch((e) => p2pFail(s, ui, e));
+    };
+    ws.onclose = () => { if (!s.closed && !s.linked && !s.finished) p2pFail(s, ui, new Error("中継のサーバーにつながりませんでした（通信が無いか、中継が混んでいる・止まっている見込み）。「📤 送る」でファイルを渡すこともできます")); };
+    return s;
+  }
+  function p2pServerError(m) {
+    if (m.type === "ID-TAKEN") return new Error("コードがほかとぶつかりました。もう一度やり直してください");
+    const why = m.payload && m.payload.msg ? String(m.payload.msg).slice(0, 120) : "";
+    return new Error("中継のサーバーに断られました" + (why ? "（" + why + "）" : ""));
+  }
+  function p2pPc(s, ui) {
+    const pc = new RTCPeerConnection({ iceServers: C.P2P_ICE });
+    s.pc = pc;
+    pc.onicecandidate = (e) => { if (e.candidate && s.peer) s.send("CANDIDATE", s.peer, { candidate: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate }); };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === "failed" && !s.finished) p2pFail(s, ui, new Error("端末どうしがつながりませんでした（回線の組み合わせによっては、つながらないことがあります）。「📤 送る」でファイルを渡してください"));
+    };
+    return pc;
+  }
+  const descOf = (pc) => ({ type: pc.localDescription.type, sdp: pc.localDescription.sdp });
+  async function p2pCandidate(s, m) {
+    if (s.pc && m.src === s.peer && m.payload && m.payload.candidate) {
+      try { await s.pc.addIceCandidate(m.payload.candidate); } catch (e) { /* 使えない候補は飛ばす */ }
+    }
+  }
+
+  // 送る側: コードを出して待ち、先に来た 1 人にだけ送る
+  function p2pSend(v) {
+    p2pStop();
+    const ui = p2pPanel("📡 作品 " + v.n + " をコードで送る");
+    if (!p2pReady(ui)) return;
+    let packets;
+    try { packets = C.p2pPackets(v.html, C.htmlTitle(v.html) || C.versionLabel(v)); }
+    catch (e) { ui.err.textContent = "⚠️ " + e.message; ui.close.textContent = "閉じる"; return; }
+    const code = C.p2pCode(rand);
+    ui.status.textContent = "中継のサーバーにつないでいます…";
+    const s = p2pSession(C.p2pPeerId(code, "send"), ui, async (m) => {
+      if (m.type === "OPEN") {
+        const big = el("p", "p2pCode", code.slice(0, 4) + " " + code.slice(4));
+        big.setAttribute("aria-label", "コード " + code.split("").join(" "));
+        ui.body.appendChild(big);
+        const copy = el("button", "", "📋 コードをコピー");
+        copy.type = "button";
+        copy.addEventListener("click", async () => {
+          try { await navigator.clipboard.writeText(code); copy.textContent = "✅ コピーしました"; } catch (e) { copy.textContent = "コピーできませんでした"; }
+        });
+        ui.body.appendChild(copy);
+        ui.status.textContent = "相手の さくひん の「📡 コードで受け取る」に、このコードを入れてもらってください。この画面を開いたまま待ちます（10 分まで）";
+        s.timers.push(setTimeout(() => p2pFail(s, ui, new Error("10 分たったので、待つのをやめました")), C.P2P_WAIT_MS));
+        return;
+      }
+      if (m.type === "ID-TAKEN" || m.type === "ERROR") throw p2pServerError(m);
+      if (m.type === "OFFER") {
+        const from = String(m.src || "");
+        if (s.peer || from.indexOf(C.P2P_PREFIX + "r-") !== 0 || !m.payload || !m.payload.sdp) return;   // 先に来た 1 人だけ
+        s.peer = from;
+        const pc = p2pPc(s, ui);
+        pc.ondatachannel = (e) => {
+          const dc = e.channel;
+          s.dc = dc;
+          dc.onmessage = (ev) => {
+            if (ev.data === JSON.stringify({ t: "ok" })) {
+              s.finished = true;
+              ui.status.textContent = "✅ 届きました（相手の端末で作品に足すかを確かめています）";
+              ui.close.textContent = "閉じる";
+              setTimeout(() => { if (p2p === s) p2pStop(); }, 1500);
+            }
+          };
+          dc.onopen = () => { p2pPump(s, dc, packets, ui).catch((e) => p2pFail(s, ui, e)); };
+        };
+        await pc.setRemoteDescription(m.payload.sdp);
+        await pc.setLocalDescription(await pc.createAnswer());
+        s.send("ANSWER", s.peer, { sdp: descOf(pc) });
+        ui.status.textContent = "相手が見つかりました。つないでいます…";
+        return;
+      }
+      if (m.type === "CANDIDATE") return p2pCandidate(s, m);
+      if ((m.type === "LEAVE" || m.type === "EXPIRE") && s.peer && m.src === s.peer && !s.finished) throw new Error("相手との通信が切れました");
+    });
+  }
+  // 中身を切って順に送る。送り待ちがたまったら減るまで待つ
+  async function p2pPump(s, dc, packets, ui) {
+    s.linked = true;
+    dc.bufferedAmountLowThreshold = 256 * 1024;
+    for (let i = 0; i < packets.length; i++) {
+      if (s.closed) return;
+      if (dc.bufferedAmount > 1024 * 1024) await new Promise((ok) => { dc.onbufferedamountlow = () => { dc.onbufferedamountlow = null; ok(); }; });
+      dc.send(packets[i]);
+      ui.status.textContent = "送っています… " + Math.round((100 * (i + 1)) / packets.length) + "%";
+    }
+    ui.status.textContent = "送りました。相手の受け取りを待っています…";
+  }
+
+  // 受ける側: コードを入れて、送る側を呼ぶ
+  function p2pRecv() {
+    p2pStop();
+    const ui = p2pPanel("📡 コードで受け取る");
+    if (!p2pReady(ui)) return;
+    const inp = el("input", "p2pInput");
+    inp.type = "text";
+    inp.maxLength = 16;
+    inp.autocomplete = "off";
+    inp.setAttribute("autocapitalize", "off");
+    inp.spellcheck = false;
+    inp.placeholder = "8 字のコード";
+    inp.setAttribute("aria-label", "相手の端末に出たコード（8 字）");
+    const go = el("button", "", "受け取る");
+    go.type = "button";
+    const row = el("div", "row");
+    row.appendChild(inp);
+    row.appendChild(go);
+    ui.body.appendChild(row);
+    ui.status.textContent = "送る人の作品の「📡 コードで送る」で出たコードを入れてください";
+    const start = () => {
+      const code = C.p2pNormCode(inp.value);
+      ui.err.textContent = "";
+      if (!code) { ui.err.textContent = "コードは英字と数字の 8 字です（空白はあってもかまいません）"; return; }
+      inp.disabled = true;
+      go.disabled = true;
+      p2pFetch(code, ui);
+    };
+    go.addEventListener("click", start);
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") start(); });
+    try { inp.focus(); } catch (e) { /* 何もしない */ }
+  }
+  function p2pFetch(code, ui) {
+    ui.status.textContent = "中継のサーバーにつないでいます…";
+    let st = null;
+    const s = p2pSession(C.p2pPeerId(C.p2pCode(rand), "recv"), ui, async (m) => {
+      if (m.type === "OPEN") {
+        s.peer = C.p2pPeerId(code, "send");
+        const pc = p2pPc(s, ui);
+        const dc = pc.createDataChannel("game", { ordered: true });
+        s.dc = dc;
+        dc.onopen = () => { s.linked = true; ui.status.textContent = "つながりました。受け取っています…"; };
+        dc.onmessage = (ev) => {
+          if (s.finished) return;
+          try {
+            st = C.p2pTake(st, ev.data);
+            if (st.head) ui.status.textContent = "受け取っています… " + Math.round((100 * st.got) / st.head.len) + "%";
+            if (st.done) p2pGot(s, ui, st);
+          } catch (e) { p2pFail(s, ui, e); }
+        };
+        await pc.setLocalDescription(await pc.createOffer());
+        s.send("OFFER", s.peer, { sdp: descOf(pc), type: "data" });
+        ui.status.textContent = "送る側を探しています…";
+        s.timers.push(setTimeout(() => { if (!s.linked) p2pFail(s, ui, new Error("つながりませんでした。コードが合っているか、送る側の画面がまだ開いているかを確かめてください")); }, 45000));
+        return;
+      }
+      if (m.type === "ID-TAKEN" || m.type === "ERROR") throw p2pServerError(m);
+      if (m.type === "ANSWER" && s.pc && m.src === s.peer && m.payload && m.payload.sdp) {
+        await s.pc.setRemoteDescription(m.payload.sdp);
+        ui.status.textContent = "送る側が見つかりました。つないでいます…";
+        return;
+      }
+      if (m.type === "CANDIDATE") return p2pCandidate(s, m);
+      if (m.type === "EXPIRE" && m.src === s.peer && !s.linked) throw new Error("送る側が見つかりません。コードが合っているか、送る側の画面がまだ開いているかを確かめてください");
+      if (m.type === "LEAVE" && m.src === s.peer && !s.finished) throw new Error("送る側との通信が切れました");
+    });
+  }
+  async function p2pGot(s, ui, st) {
+    s.finished = true;
+    try { s.dc.send(JSON.stringify({ t: "ok" })); } catch (e) { /* 何もしない */ }
+    setTimeout(() => { if (p2p === s) p2pStop(); }, 1500);
+    ui.close.textContent = "閉じる";
+    try {
+      const got = C.importCheck(st.html, st.title || "コードで受け取った作品");
+      if (!confirm(IMPORT_ASK(got.title, "作品"))) { ui.status.textContent = "やめました（作品には足していません）"; return; }
+      const r = await addImported(got, "コードで直接受け取った作品");
+      ui.status.textContent = "✅ 作品 " + r.v.n + " として足しました。「▶ 遊ぶ」で遊べます";
+      if (r.saveErr) ui.err.textContent = "⚠️ この端末に保存できませんでした（開いている間だけ遊べます）: " + String((r.saveErr && r.saveErr.message) || r.saveErr);
+    } catch (e) {
+      ui.status.textContent = "";
+      ui.err.textContent = "取り込めませんでした: " + ((e && e.message) || e);
+    }
+  }
+  $("p2pRecvBtn").addEventListener("click", p2pRecv);
 
   // ---- 設定 ----
   // 設定は API キーと初期化だけ（#45 の返事）。モデルはゲーム変更で選ぶ（Issue #44）

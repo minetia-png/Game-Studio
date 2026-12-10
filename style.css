@@ -102,6 +102,14 @@ button { min-width: 44px; }
 .ioRow .ioHint { flex: 1; min-width: 160px; }
 #ioMsg:empty, #ioError:empty { display: none; }
 #ioMsg, #ioError { margin: 0 0 8px; }
+/* コードで直接送る・受け取る（#157） */
+.p2pBox { border: 2px dashed currentColor; border-radius: 12px; padding: 10px 12px; margin: 0 0 10px; }
+.p2pBox[hidden] { display: none; }
+.p2pBox .p2pTitle { display: block; margin-bottom: 6px; }
+.p2pBox .p2pCode { font: 700 2rem/1.2 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .12em; margin: 4px 0 8px; user-select: all; }
+.p2pBox .p2pInput { font: 1.3rem ui-monospace, Menlo, Consolas, monospace; width: 12em; max-width: 100%; }
+.p2pBox .p2pStatus:empty, .p2pBox .error:empty { display: none; }
+.p2pBox p { margin: 6px 0; }
 
 /* ---- ロックの欄・10 問テスト・演出（Issue #41） ---- */
 .row.two .field { flex: 1; min-width: 140px; }

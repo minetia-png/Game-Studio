@@ -1,11 +1,11 @@
 // ゲーム工房（game_studio/。Issue #38）の、DOM に触らない部品。
-// 送り先は Anthropic の Messages API だけ（ページの CSP でも connect-src をそこだけに絞る）。キーは URL に入れない。
+// 送り先は Anthropic の Messages API と、「📡 コードで送る」のつなぎ方の受け渡しの中継（#157）だけ（ページの CSP でも connect-src をそこだけに絞る）。キーは URL に入れない。
 // ブラウザでは window.CL_GAME に、Node（テスト）では module.exports に出す。
 (function (root) {
   "use strict";
 
   // アプリのバージョン（#44 の返事）。sw.js の VERSION と同じ文字にする（テストで確かめる）。中身を変えたら両方を上げる。
-  const APP_VERSION = "crypto_lab_game-v51";
+  const APP_VERSION = "crypto_lab_game-v52";
   /** sw.js の中身から VERSION を読む。読めなければ null。 */
   function parseSwVersion(text) {
     const m = /const VERSION = "([^"]+)"/.exec(String(text || ""));
@@ -436,6 +436,79 @@
     return { html, title: htmlTitle(html) || base || "取り込んだゲーム" };
   }
 
+  // ---- コードで直接送る（Issue #157） ----
+  // 作品の HTML を、端末どうしの直接の通信（WebRTC のデータの通り道）で送る。つなぎ方の情報の受け渡しだけを、
+  // 登録の要らない無料の中継（PeerJS の公開サーバー）に頼む。作品の中身は端末どうしで直接（つながらないときは PeerJS の公開の TURN が
+  // 暗号のまま中継する。中継は中身を読めない）。中継のサーバーは PeerJS の決まり（WebSocket・OFFER/ANSWER/CANDIDATE）で話す。
+  const P2P_HOST = "0.peerjs.com";
+  const P2P_KEY = "peerjs";
+  const P2P_PREFIX = "crypto-lab-game-";   // 公開の中継を使うほかの app の名前とぶつからないための頭
+  const P2P_ICE = [
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: ["turn:eu-0.turn.peerjs.com:3478", "turn:us-0.turn.peerjs.com:3478"], username: "peerjs", credential: "peerjsp" }
+  ];
+  const P2P_CODE_CHARS = "abcdefghjkmnpqrstuvwxyz23456789";   // 見まちがえやすい i l o 0 1 を外す
+  const P2P_CODE_LEN = 8;
+  const P2P_CHUNK = 16000;                // 1 回に送る字の数（データの通り道の 1 回の上限より十分小さく）
+  const P2P_WAIT_MS = 10 * 60 * 1000;     // 送る側がコードを出して待つ長さ
+
+  /** 送るためのコード（8 字。31 字から選ぶので約 8.5 × 10^11 とおり）。randomValues は Uint32Array を埋める関数（crypto.getRandomValues）。 */
+  function p2pCode(randomValues) {
+    const n = P2P_CODE_LEN;
+    const buf = new Uint32Array(n);
+    if (typeof randomValues === "function") randomValues(buf);
+    else for (let i = 0; i < n; i++) buf[i] = Math.floor(Math.random() * 0x100000000);
+    let s = "";
+    for (let i = 0; i < n; i++) s += P2P_CODE_CHARS[buf[i] % P2P_CODE_CHARS.length];
+    return s;
+  }
+  /** 打った・貼ったコードをそろえる。使えなければ ""。 */
+  function p2pNormCode(text) {
+    const s = String(text || "").toLowerCase().replace(/[\s\-ー－]/g, "");
+    if (s.length !== P2P_CODE_LEN) return "";
+    for (const ch of s) if (P2P_CODE_CHARS.indexOf(ch) < 0) return "";
+    return s;
+  }
+  /** 中継の上での名前（送る側はコードから決まる。受ける側は毎回ちがう）。 */
+  function p2pPeerId(code, role) { return P2P_PREFIX + (role === "recv" ? "r-" : "s-") + code; }
+  /** 中継の WebSocket の住所。 */
+  function p2pSocketUrl(id, token) {
+    return "wss://" + P2P_HOST + "/peerjs?key=" + P2P_KEY + "&id=" + encodeURIComponent(id) + "&token=" + encodeURIComponent(token) + "&version=1.5.4";
+  }
+  /** 作品の HTML を送る形（初めに見出し、続けて切った中身、終わりの印）にする。 */
+  function p2pPackets(html, title) {
+    const text = String(html || "");
+    if (!text) throw new Error("この作品の中身が読み込めていません");
+    if (text.length > MAX_HTML) throw new Error("作品が大きすぎます（2 MB まで）");
+    const out = [JSON.stringify({ t: "head", title: String(title || "").slice(0, 80), len: text.length })];
+    for (let i = 0; i < text.length; i += P2P_CHUNK) out.push(JSON.stringify({ t: "part", s: text.slice(i, i + P2P_CHUNK) }));
+    out.push(JSON.stringify({ t: "end" }));
+    return out;
+  }
+  /** 受けた順に足していく。{ done, html, title, got, len } を返す。おかしな中身・大きすぎるものは断る。 */
+  function p2pTake(state, raw) {
+    const st = state || { head: null, parts: [], got: 0, done: false };
+    if (typeof raw !== "string" || raw.length > P2P_CHUNK * 7) throw new Error("送られてきた中身が読めません");
+    let m;
+    try { m = JSON.parse(raw); } catch (e) { throw new Error("送られてきた中身が読めません"); }
+    if (!m || typeof m !== "object") throw new Error("送られてきた中身が読めません");
+    if (m.t === "head") {
+      if (st.head || !Number.isInteger(m.len) || m.len < 1 || m.len > MAX_HTML) throw new Error("送られてきた作品の大きさがおかしいか、2 MB を超えています");
+      st.head = { title: String(m.title || "").slice(0, 80), len: m.len };
+    } else if (m.t === "part") {
+      if (!st.head || typeof m.s !== "string") throw new Error("送られてきた中身の順番がおかしいです");
+      st.got += m.s.length;
+      if (st.got > st.head.len) throw new Error("送られてきた作品が知らされた大きさを超えました");
+      st.parts.push(m.s);
+    } else if (m.t === "end") {
+      if (!st.head || st.got !== st.head.len) throw new Error("作品が途中までしか届きませんでした");
+      st.done = true;
+      st.html = st.parts.join("");
+      st.title = st.head.title;
+    } else throw new Error("送られてきた中身が読めません");
+    return st;
+  }
+
   // ---- 作り変えの回数とロック（Issue #41） ----
   // AI が版を作れた回数を数え、上限（limit）に着いたら lockMin 分のロック。ロックが明けたら回数は 0 から。
   // 10 問テストで当たった数 × (ロックの長さ ÷ 10) だけ明けが早まり、全問正解なら すぐ明ける。
@@ -573,6 +646,8 @@
     SEARCH_MAX_USES, SEARCH_USD, WEB_SEARCH_TOOL, MAX_PAUSE, SEARCH_NOTE, searchOn, scratchOn, searchSystem, searchMaxCost, pauseMessages,
     modelLabel, validModel, validKey, userMessage, buildRequest, readText, splitReply, makeVersion, nextN, versionLabel, originLabel,
     EXPORT_MARK, exportHtml, exportFileName, htmlTitle, importCheck,
+    P2P_HOST, P2P_KEY, P2P_PREFIX, P2P_ICE, P2P_CODE_CHARS, P2P_CODE_LEN, P2P_CHUNK, P2P_WAIT_MS,
+    p2pCode, p2pNormCode, p2pPeerId, p2pSocketUrl, p2pPackets, p2pTake,
     DEFAULT_LIMIT, DEFAULT_LOCK_MIN, validLimit, validLockMin, normLock, settleLock, lockInfo, countChange, quizCut, clock,
     PRICES, DEFAULT_BUDGET, validBudget, priceOf, costOf, maxCostOf, normSpend, addSpend, budgetInfo, usd
   };
