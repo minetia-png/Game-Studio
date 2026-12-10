@@ -262,7 +262,7 @@
       <button type="button" id="importBtn" title="もらった作品のファイル（.html）を選んで、作品に足す" aria-label="ファイルから作品を取り込む">📥 取り込む</button>
       <input type="file" id="importFile" accept=".html,.htm,text/html" hidden>
       <button type="button" id="p2pRecvBtn" title="相手の端末に出たコードを入れて、作品を直接受け取る" aria-label="コードで作品を受け取る">📡 コードで受け取る</button>
-      <span class="note ioHint">もらった作品のファイル（.html）を足す。送るときは、下の作品の「📤 送る」か「📡 コードで送る」</span>
+      <span class="note ioHint">もらった作品のファイル（.html）を足す。送るときは、下の作品の「📤 送る」</span>
     </div>
     <!-- コードで直接送る・受け取る（#157）: 送る側に出た 8 字のコードを、受ける側で入れると、端末どうしがつながって作品の HTML が届く。
          つなぎ方の受け渡しだけ、登録の要らない無料の中継（PeerJS の公開サーバー）を使う。中身は app.js が組み立てる -->
@@ -328,6 +328,7 @@
   <script src="quiz.js"></script>
   <script src="base_game.js"></script>
   <script src="samples.js"></script>
+  <script src="qr.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

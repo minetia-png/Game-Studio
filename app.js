@@ -721,20 +721,14 @@
       btn.addEventListener("click", async () => { await setCurrent(v.n); show("play"); });
       const acts = el("div", "row itemActs");
       acts.appendChild(btn);
-      // 📤 送る（#125）: この作品を 1 枚の HTML ファイルにして、共有の画面（メールなど）かダウンロードで渡す
+      // 📤 送る: 送り方を選ぶ欄を開く（#157 の返事で 1 つのボタンにまとめた）。
+      // 選べるのは「📡 コードで直接送る」（#157）と「📄 ファイルにする」（#125。共有の画面かダウンロード）
       const out = el("button", "", "📤 送る");
-      out.title = "この作品を 1 枚の HTML ファイルにする（メールなどで送れる。開くだけで遊べる）";
-      out.setAttribute("aria-label", "作品 " + v.n + " をファイルにして送る");
+      out.title = "この作品を送る（コード・QR コードで直接か、ファイルにして）";
+      out.setAttribute("aria-label", "作品 " + v.n + " を送る");
       out.type = "button";
-      out.addEventListener("click", () => exportVersion(v));
+      out.addEventListener("click", () => openShare(v));
       acts.appendChild(out);
-      // 📡 コードで送る（#157）: コードを出して待ち、相手が入れたら端末どうしで直接送る
-      const beam = el("button", "", "📡 コードで送る");
-      beam.title = "コードを出して、相手の端末へ直接送る（相手は さくひん の「📡 コードで受け取る」にコードを入れる）";
-      beam.setAttribute("aria-label", "作品 " + v.n + " をコードで直接送る");
-      beam.type = "button";
-      beam.addEventListener("click", () => p2pSend(v));
-      acts.appendChild(beam);
       li.appendChild(acts);
       ol.appendChild(li);
     }
@@ -844,6 +838,10 @@
     const body = el("div", "p2pBody");
     const status = el("p", "note p2pStatus");
     status.setAttribute("aria-live", "polite");
+    const bar = el("progress", "p2pBar");
+    bar.max = 100;
+    bar.value = 0;
+    bar.hidden = true;
     const err = el("p", "error");
     err.setAttribute("role", "alert");
     const close = el("button", "", "✖ やめる");
@@ -851,10 +849,36 @@
     close.addEventListener("click", () => { p2pStop(); box.hidden = true; box.textContent = ""; });
     box.appendChild(body);
     box.appendChild(status);
+    box.appendChild(bar);
     box.appendChild(err);
     box.appendChild(close);
     try { box.scrollIntoView({ block: "nearest" }); } catch (e) { /* 何もしない */ }
-    return { body, status, err, close };
+    const progress = (pct) => { bar.hidden = false; bar.value = Math.max(0, Math.min(100, pct)); };
+    return { body, status, err, close, progress };
+  }
+  // 📤 送る: 送り方を選ぶ（#157 の返事。前は「📤 送る」と「📡 コードで送る」の 2 つのボタンだった）
+  function openShare(v) {
+    p2pStop();
+    const ui = p2pPanel("📤 作品 " + v.n + " を送る");
+    ui.close.textContent = "閉じる";
+    const pick = (label, hint, fn) => {
+      const b = el("button", "p2pPick", label);
+      b.type = "button";
+      b.addEventListener("click", fn);
+      ui.body.appendChild(b);
+      ui.body.appendChild(el("p", "note", hint));
+    };
+    pick("📡 コード・QR コードで直接送る", "相手の端末で QR コードを読むか、8 字のコードを入れてもらうと届きます。離れた相手にはリンクを送れます", () => p2pSend(v));
+    pick("📄 ファイルにする", "1 枚の HTML ファイルにして、メール・AirDrop などで渡します（開くだけで遊べます）", () => {
+      $("p2pBox").hidden = true;
+      $("p2pBox").textContent = "";
+      exportVersion(v);
+    });
+  }
+  // 受け取りのリンク（送る側の QR コード）。このページの住所 ＋ #get=<コード>。file:// では作らない
+  function p2pLink(code) {
+    if (!/^https?:$/.test(location.protocol)) return "";
+    return location.origin + location.pathname + "#get=" + code;
   }
   function p2pReady(ui) {
     if (typeof RTCPeerConnection === "undefined" || typeof WebSocket === "undefined" || !window.crypto || !crypto.getRandomValues) {
@@ -914,16 +938,38 @@
     ui.status.textContent = "中継のサーバーにつないでいます…";
     const s = p2pSession(C.p2pPeerId(code, "send"), ui, async (m) => {
       if (m.type === "OPEN") {
+        ui.body.textContent = "";
+        const link = p2pLink(code);
+        // QR コード（#157 の返事の UI の直し）: 相手がカメラで読むと、ゲーム工房が開いてそのまま受け取りが始まる
+        if (link && window.CL_QR) {
+          const qr = el("div", "p2pQr");
+          try { qr.innerHTML = window.CL_QR.svg(window.CL_QR.encode(link, "M")); ui.body.appendChild(qr); } catch (e) { /* 出せなければコードだけ */ }
+        }
         const big = el("p", "p2pCode", code.slice(0, 4) + " " + code.slice(4));
         big.setAttribute("aria-label", "コード " + code.split("").join(" "));
         ui.body.appendChild(big);
+        const row = el("div", "row");
         const copy = el("button", "", "📋 コードをコピー");
         copy.type = "button";
         copy.addEventListener("click", async () => {
           try { await navigator.clipboard.writeText(code); copy.textContent = "✅ コピーしました"; } catch (e) { copy.textContent = "コピーできませんでした"; }
         });
-        ui.body.appendChild(copy);
-        ui.status.textContent = "相手の さくひん の「📡 コードで受け取る」に、このコードを入れてもらってください。この画面を開いたまま待ちます（10 分まで）";
+        row.appendChild(copy);
+        if (link) {
+          // 離れた相手へは、受け取りのリンクを共有の画面（LINE・メールなど）で送る。送るのは人。中身は住所とコードだけ
+          const share = el("button", "", "🔗 リンクを送る");
+          share.type = "button";
+          share.addEventListener("click", async () => {
+            try {
+              if (navigator.share) { await navigator.share({ title: "ゲーム工房の作品", text: "ゲーム工房の作品を受け取ってね（10 分のあいだ）", url: link }); return; }
+              await navigator.clipboard.writeText(link);
+              share.textContent = "✅ リンクをコピーしました";
+            } catch (e) { if (!(e && e.name === "AbortError")) share.textContent = "送れませんでした"; }
+          });
+          row.appendChild(share);
+        }
+        ui.body.appendChild(row);
+        ui.status.textContent = (link ? "相手のカメラで QR コードを読んでもらうか、" : "") + "相手の さくひん の「📡 コードで受け取る」に、このコードを入れてもらってください。この画面を開いたまま待ちます（10 分まで）";
         s.timers.push(setTimeout(() => p2pFail(s, ui, new Error("10 分たったので、待つのをやめました")), C.P2P_WAIT_MS));
         return;
       }
@@ -964,13 +1010,16 @@
       if (s.closed) return;
       if (dc.bufferedAmount > 1024 * 1024) await new Promise((ok) => { dc.onbufferedamountlow = () => { dc.onbufferedamountlow = null; ok(); }; });
       dc.send(packets[i]);
-      ui.status.textContent = "送っています… " + Math.round((100 * (i + 1)) / packets.length) + "%";
+      const pct = Math.round((100 * (i + 1)) / packets.length);
+      ui.status.textContent = "送っています… " + pct + "%";
+      ui.progress(pct);
     }
     ui.status.textContent = "送りました。相手の受け取りを待っています…";
   }
 
   // 受ける側: コードを入れて、送る側を呼ぶ
-  function p2pRecv() {
+  // prefill: リンク（#get=<コード>）から開いたときのコード。正しければ、すぐ受け取りを始める
+  function p2pRecv(prefill) {
     p2pStop();
     const ui = p2pPanel("📡 コードで受け取る");
     if (!p2pReady(ui)) return;
@@ -988,7 +1037,7 @@
     row.appendChild(inp);
     row.appendChild(go);
     ui.body.appendChild(row);
-    ui.status.textContent = "送る人の作品の「📡 コードで送る」で出たコードを入れてください";
+    ui.status.textContent = "送る人の作品の「📤 送る」→「📡 コード・QR コードで直接送る」で出たコードを入れてください（QR コードはカメラで読めば、ここに来なくても受け取れます）";
     const start = () => {
       const code = C.p2pNormCode(inp.value);
       ui.err.textContent = "";
@@ -999,6 +1048,9 @@
     };
     go.addEventListener("click", start);
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter") start(); });
+    // 8 字がそろったら、押さなくても始める
+    inp.addEventListener("input", () => { if (!inp.disabled && C.p2pNormCode(inp.value)) start(); });
+    if (typeof prefill === "string" && C.p2pNormCode(prefill)) { inp.value = C.p2pNormCode(prefill); start(); return; }
     try { inp.focus(); } catch (e) { /* 何もしない */ }
   }
   function p2pFetch(code, ui) {
@@ -1015,7 +1067,11 @@
           if (s.finished) return;
           try {
             st = C.p2pTake(st, ev.data);
-            if (st.head) ui.status.textContent = "受け取っています… " + Math.round((100 * st.got) / st.head.len) + "%";
+            if (st.head) {
+              const pct = Math.round((100 * st.got) / st.head.len);
+              ui.status.textContent = "受け取っています… " + pct + "%";
+              ui.progress(pct);
+            }
             if (st.done) p2pGot(s, ui, st);
           } catch (e) { p2pFail(s, ui, e); }
         };
@@ -1052,7 +1108,16 @@
       ui.err.textContent = "取り込めませんでした: " + ((e && e.message) || e);
     }
   }
-  $("p2pRecvBtn").addEventListener("click", p2pRecv);
+  $("p2pRecvBtn").addEventListener("click", () => p2pRecv());
+  // 送る側の QR コード・リンク（#get=<コード>）から開いたら、さくひん へ移って受け取りを始める。コードは住所から消す
+  function p2pFromLink() {
+    const m = /^#get=([A-Za-z0-9]{8})$/.exec(location.hash || "");
+    if (!m) return false;
+    try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { /* 何もしない */ }
+    show("history");
+    p2pRecv(m[1]);
+    return true;
+  }
 
   // ---- 設定 ----
   // 設定は API キーと初期化だけ（#45 の返事）。モデルはゲーム変更で選ぶ（Issue #44）
@@ -1703,7 +1768,7 @@
     await load();
     if (voice.ok()) speechSynthesis.getVoices();   // 声の一覧を先に読み込ませる
     setInterval(tickLock, 1000);
-    show("play");
+    if (!p2pFromLink()) show("play");
   }
   start().catch((err) => { document.body.textContent = "起動できませんでした: " + err; });
 })();
