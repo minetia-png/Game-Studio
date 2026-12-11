@@ -5,7 +5,7 @@
   "use strict";
 
   // アプリのバージョン（#44 の返事）。sw.js の VERSION と同じ文字にする（テストで確かめる）。中身を変えたら両方を上げる。
-  const APP_VERSION = "crypto_lab_game-v56";
+  const APP_VERSION = "crypto_lab_game-v57";
   /** sw.js の中身から VERSION を読む。読めなければ null。 */
   function parseSwVersion(text) {
     const m = /const VERSION = "([^"]+)"/.exec(String(text || ""));
@@ -445,7 +445,8 @@
   const P2P_PREFIX = "crypto-lab-game-";   // 公開の中継を使うほかの app の名前とぶつからないための頭
   const P2P_ICE = [
     { urls: "stun:stun.l.google.com:19302" },
-    { urls: ["turn:eu-0.turn.peerjs.com:3478", "turn:us-0.turn.peerjs.com:3478"], username: "peerjs", credential: "peerjsp" }
+    // UDP の 3478 番を止める回線では、同じ TURN に TCP でも頼む（#165。広場で「中継（TURN） 0」だった。送り先は増えない）
+    { urls: ["turn:eu-0.turn.peerjs.com:3478", "turn:us-0.turn.peerjs.com:3478", "turn:eu-0.turn.peerjs.com:3478?transport=tcp", "turn:us-0.turn.peerjs.com:3478?transport=tcp"], username: "peerjs", credential: "peerjsp" }
   ];
   const P2P_CODE_CHARS = "abcdefghjkmnpqrstuvwxyz23456789";   // 見まちがえやすい i l o 0 1 を外す
   const P2P_CODE_LEN = 8;
