@@ -5,7 +5,7 @@
   "use strict";
 
   // アプリのバージョン（#44 の返事）。sw.js の VERSION と同じ文字にする（テストで確かめる）。中身を変えたら両方を上げる。
-  const APP_VERSION = "crypto_lab_game-v54";
+  const APP_VERSION = "crypto_lab_game-v55";
   /** sw.js の中身から VERSION を読む。読めなければ null。 */
   function parseSwVersion(text) {
     const m = /const VERSION = "([^"]+)"/.exec(String(text || ""));
@@ -515,7 +515,16 @@
   // ゲーム工房を開いている誰でも入れる広場。作品を置いておくサーバーは無く、各端末の「棚」に置いた作品を、いま広場にいる人どうしで受け渡す。
   // 決まった名前（PLAZA_HUB_ID）を中継で先に取った端末が「まとめ役」になり、ほかの端末はまとめ役と WebRTC でつながる（星の形）。
   // まとめ役は、みんなの棚をまとめた一覧（人気の順）を配り、受け取りの頼み・作品の中身・👍 を宛先へ回す。まとめ役が抜けたら、残った誰かが引き継ぐ。
-  const PLAZA_HUB_ID = P2P_PREFIX + "plaza-hub-1";
+  // まとめ役の名前は 3 つ（#165）。1 つ目の名前を取ったまとめ役が、止まっている・回線の組み合わせでつながらないとき、
+  // 1 つの名前だけだと誰も広場に入れなくなるので、つなげなかった名前を避けて次の名前で入り直す（plazaNextSlot）
+  const PLAZA_HUB_IDS = [1, 2, 3].map((n) => P2P_PREFIX + "plaza-hub-" + n);
+  const PLAZA_HUB_ID = PLAZA_HUB_IDS[0];
+  /** 次に入るまとめ役の名前の番号。fails[i] は i 番目の名前のまとめ役につなげなかった回数。いちばん少ない所（同じなら若い番号）を選ぶ。 */
+  function plazaNextSlot(fails) {
+    let best = 0;
+    for (let i = 1; i < PLAZA_HUB_IDS.length; i++) if (((fails && fails[i]) || 0) < ((fails && fails[best]) || 0)) best = i;
+    return best;
+  }
   const PLAZA_MAX = 30;          // まとめ役がつなぐ人数の上限
   const PLAZA_SHELF_MAX = 20;    // 1 人の棚に置ける作品の数
   const PLAZA_KINDS = ["shelf", "cat", "get", "like", "pkt", "nope"];
@@ -743,7 +752,7 @@
     EXPORT_MARK, exportHtml, exportFileName, htmlTitle, importCheck,
     P2P_HOST, P2P_KEY, P2P_PREFIX, P2P_ICE, P2P_CODE_CHARS, P2P_CODE_LEN, P2P_CHUNK, P2P_WAIT_MS,
     p2pCode, p2pNormCode, p2pPeerId, p2pSocketUrl, p2pPackets, p2pTake,
-    PLAZA_HUB_ID, PLAZA_MAX, PLAZA_SHELF_MAX, plazaMemberId, normShelf, normStats, bumpStats, shelfItems, plazaScore, plazaCatalog, plazaParse,
+    PLAZA_HUB_ID, PLAZA_HUB_IDS, plazaNextSlot, PLAZA_MAX, PLAZA_SHELF_MAX, plazaMemberId, normShelf, normStats, bumpStats, shelfItems, plazaScore, plazaCatalog, plazaParse,
     DEFAULT_LIMIT, DEFAULT_LOCK_MIN, validLimit, validLockMin, normLock, settleLock, lockInfo, countChange, quizCut, clock,
     PRICES, DEFAULT_BUDGET, validBudget, priceOf, costOf, maxCostOf, normSpend, addSpend, budgetInfo, usd
   };
