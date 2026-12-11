@@ -5,7 +5,7 @@
   "use strict";
 
   // アプリのバージョン（#44 の返事）。sw.js の VERSION と同じ文字にする（テストで確かめる）。中身を変えたら両方を上げる。
-  const APP_VERSION = "crypto_lab_game-v55";
+  const APP_VERSION = "crypto_lab_game-v56";
   /** sw.js の中身から VERSION を読む。読めなければ null。 */
   function parseSwVersion(text) {
     const m = /const VERSION = "([^"]+)"/.exec(String(text || ""));
@@ -529,6 +529,21 @@
   const PLAZA_SHELF_MAX = 20;    // 1 人の棚に置ける作品の数
   const PLAZA_KINDS = ["shelf", "cat", "get", "like", "pkt", "nope"];
 
+  /** WebRTC の通り道の候補の種類（host＝直接、srflx・prflx＝外向き、relay＝TURN の中継）。分からなければ ""。#165 */
+  function iceKind(c) {
+    if (!c) return "";
+    let t = c.type;
+    if (!t) { const m = / typ ([a-z]+)/.exec(String(c.candidate || "")); t = m ? m[1] : ""; }
+    if (t === "prflx") t = "srflx";
+    return t === "host" || t === "srflx" || t === "relay" ? t : "";
+  }
+  /** つながらなかったときに出す、見つかった通り道の数。中継（TURN）が 0 なら、そう書く。 */
+  function iceSummary(k) {
+    const n = (x) => (Number.isInteger(x) && x >= 0 ? x : 0);
+    const s = "この端末の通り道：直接 " + n(k && k.host) + "・外向き " + n(k && k.srflx) + "・中継（TURN） " + n(k && k.relay);
+    return n(k && k.relay) ? s : s + "。中継の通り道が 0 なので、公開の TURN に届いていない見込み";
+  }
+
   function plazaMemberId(code) { return P2P_PREFIX + "p-" + code; }
   const isPeer = (s) => typeof s === "string" && s.length <= 80 && /^[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)*$/.test(s);
   const isCount = (x) => Number.isInteger(x) && x >= 0 && x <= 1000000;
@@ -752,7 +767,7 @@
     EXPORT_MARK, exportHtml, exportFileName, htmlTitle, importCheck,
     P2P_HOST, P2P_KEY, P2P_PREFIX, P2P_ICE, P2P_CODE_CHARS, P2P_CODE_LEN, P2P_CHUNK, P2P_WAIT_MS,
     p2pCode, p2pNormCode, p2pPeerId, p2pSocketUrl, p2pPackets, p2pTake,
-    PLAZA_HUB_ID, PLAZA_HUB_IDS, plazaNextSlot, PLAZA_MAX, PLAZA_SHELF_MAX, plazaMemberId, normShelf, normStats, bumpStats, shelfItems, plazaScore, plazaCatalog, plazaParse,
+    PLAZA_HUB_ID, PLAZA_HUB_IDS, plazaNextSlot, iceKind, iceSummary, PLAZA_MAX, PLAZA_SHELF_MAX, plazaMemberId, normShelf, normStats, bumpStats, shelfItems, plazaScore, plazaCatalog, plazaParse,
     DEFAULT_LIMIT, DEFAULT_LOCK_MIN, validLimit, validLockMin, normLock, settleLock, lockInfo, countChange, quizCut, clock,
     PRICES, DEFAULT_BUDGET, validBudget, priceOf, costOf, maxCostOf, normSpend, addSpend, budgetInfo, usd
   };

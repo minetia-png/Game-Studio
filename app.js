@@ -1241,7 +1241,14 @@
   }
   function plazaPc(P, peer, r) {
     const pc = new RTCPeerConnection({ iceServers: C.P2P_ICE });
-    pc.onicecandidate = (e) => { if (e.candidate) r.send("CANDIDATE", peer, { candidate: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate }); };
+    // 見つかった通り道の種類を数える（#165 の返事。つながらなかったときに、TURN に届いているかを画面に出す）
+    pc.kinds = { host: 0, srflx: 0, relay: 0 };
+    pc.onicecandidate = (e) => {
+      if (!e.candidate) return;
+      const k = C.iceKind(e.candidate);
+      if (k) pc.kinds[k]++;
+      r.send("CANDIDATE", peer, { candidate: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate });
+    };
     pc.onconnectionstatechange = () => {
       if (pc.connectionState !== "failed" || plaza !== P) return;
       if (P.hub) hubDrop(peer);
@@ -1306,7 +1313,8 @@
         P.hub = true;
         P.me = P.hubId;
         P.tries = 0;
-        P.ui.status.textContent = "広場に入りました（あなたが まとめ役 です。この画面を開いている間、みんなの棚の一覧を配ります）";
+        P.ui.status.textContent = "広場に入りました（あなたが まとめ役 です。この画面を開いている間、みんなの棚の一覧を配ります）"
+          + (P.slot ? "。入り口 1 のまとめ役につながらなかったので、入り口 " + (P.slot + 1) + " にいます。入り口 1 の人とは別の広場です" + (P.ice || "") : "");
         plazaShelfChanged();
         hubBroadcast();
         return;
@@ -1370,15 +1378,17 @@
     P.tries++;
     P.why = why || "left";
     if (P.why === "reach") P.fails[P.slot] = (P.fails[P.slot] || 0) + 1;
+    const ice = P.why === "reach" && P.hubLink && P.hubLink.pc.kinds ? "（" + C.iceSummary(P.hubLink.pc.kinds) + "）" : "";
+    if (ice) P.ice = ice;
     plazaReset(P);
     plazaRender();
     if (P.tries > 8) {
       plazaLost(P.why === "relay"
         ? "広場の中継のサーバーにつながりませんでした（通信が無いか、中継が混んでいる・止まっている見込み。少し時間をおいてから）"
-        : "まとめ役の端末につながりませんでした（回線の組み合わせによっては、端末どうしがつながらないことがあります。Wi-Fi とモバイル回線を切り替えると、つながることがあります）");
+        : "まとめ役の端末につながりませんでした（回線の組み合わせによっては、端末どうしがつながらないことがあります。Wi-Fi とモバイル回線を切り替えると、つながることがあります）" + (P.ice || ""));
       return;
     }
-    P.ui.status.textContent = (P.why === "relay" ? "中継のサーバーにつながりませんでした" : P.why === "reach" ? "まとめ役につながらなかったので、別の入り口を試します" : "まとめ役が抜けました")
+    P.ui.status.textContent = (P.why === "relay" ? "中継のサーバーにつながりませんでした" : P.why === "reach" ? "まとめ役につながらなかったので、別の入り口を試します" + ice : "まとめ役が抜けました")
       + "。入り直しています…（" + P.tries + " 回目）";
     P.timers.push(setTimeout(() => { if (plaza === P && !P.closed) plazaJoin(); }, 500 + Math.random() * 3000));
   }
