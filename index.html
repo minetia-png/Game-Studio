@@ -5,7 +5,8 @@
 <!-- 通信先は Anthropic の API と、このページを配った同じ住所だけ（connect-src。同じ住所は「最新か確かめる」で自分の sw.js を読むため。#44 の返事）。
      ゲームの中身は srcdoc の iframe なので、このページの決まりを受け継ぐ。
      AI が書くゲームはインラインの script・style なので、'unsafe-inline' を許す（中身は allow-same-origin なしの sandbox で隔てる）。 -->
-<!-- wss://0.peerjs.com は「📡 コードで送る・受け取る」（#157）のつなぎ方の受け渡しだけに使う、登録の要らない無料の中継。作品の中身は端末どうしの直接の通信（WebRTC）で送る -->
+<!-- wss://0.peerjs.com は「📡 コードで送る・受け取る」（#157）のつなぎ方の受け渡しだけに使う、登録の要らない無料の中継。作品の中身は端末どうしの直接の通信（WebRTC）で送る。
+     🌐 広場で、まとめ役の端末に直接つながらないときだけ、広場の知らせと棚の作品の中身も、この中継を通して運ぶ（#165 の返事「B」。送り先は増えない） -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.anthropic.com wss://0.peerjs.com;script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <!-- 拡大しない（#67）: 続けて押すと iPhone がダブルタップで拡大し、戻らない・タブの下に空白が出るため。拡大を止めるのは style.css の touch-action と合わせて -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">

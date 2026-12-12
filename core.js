@@ -5,7 +5,7 @@
   "use strict";
 
   // アプリのバージョン（#44 の返事）。sw.js の VERSION と同じ文字にする（テストで確かめる）。中身を変えたら両方を上げる。
-  const APP_VERSION = "crypto_lab_game-v57";
+  const APP_VERSION = "crypto_lab_game-v58";
   /** sw.js の中身から VERSION を読む。読めなければ null。 */
   function parseSwVersion(text) {
     const m = /const VERSION = "([^"]+)"/.exec(String(text || ""));
@@ -545,6 +545,26 @@
     return n(k && k.relay) ? s : s + "。中継の通り道が 0 なので、公開の TURN に届いていない見込み";
   }
 
+  // ---- 広場: まとめ役に直接つながらないときは、中継のサーバー経由で運ぶ（#165 の返事「B」） ----
+  // 端末どうし（WebRTC）がつながらない回線の組み合わせ（携帯回線 ↔ Wi-Fi など。公開の TURN が使えない）では、
+  // 2 台がもうつないでいる中継のサーバー（PeerJS。つなぎ方の受け渡しと同じ線）に、広場の知らせと作品の中身を載せる。
+  // 中継のサーバーは CANDIDATE の知らせを宛先へ回すので、その中身（payload.plz）に広場の知らせの文字列を入れる。
+  // 前の版は payload.candidate が無い知らせを読み飛ばすので、まざっても壊れない。
+  // 作品の中身は、中継のサーバーの上では読める形で通る（広場の棚の作品は、もともと広場に入った誰でも受け取れるもの）。
+  const PLAZA_RELAY_HI = "hi";              // つなぐ合図と、生きている印（広場の知らせは { で始まるので、ぶつからない）
+  const PLAZA_DIRECT_WAIT_MS = 10000;       // 直接つながるのを待つ長さ。開かなければ中継のサーバー経由に切り替える
+  const PLAZA_RELAY_WAIT_MS = 10000;        // 中継のサーバー経由で、まとめ役の返事を待つ長さ（前の版のまとめ役は返事をしない）
+  const PLAZA_RELAY_PING_MS = 20000;        // 生きている印を送る間
+  const PLAZA_RELAY_DEAD_MS = 65000;        // これだけ印が無ければ、相手はいないとみなす
+  const PLAZA_RELAY_GAP_MS = 40;            // 中継のサーバーへ続けて送るときの間（目的の外の使い方なので、ゆっくり送る）
+  /** 中継のサーバー経由で送る知らせの中身（CANDIDATE の payload）。 */
+  function plazaRelayWrap(raw) { return { plz: String(raw) }; }
+  /** 中継のサーバー経由で届いた中身を読む。形のおかしいもの・大きすぎるものは ""。 */
+  function plazaRelayRead(payload) {
+    const s = payload && typeof payload === "object" ? payload.plz : undefined;
+    return typeof s === "string" && s && s.length <= P2P_CHUNK * 7 + 2000 ? s : "";
+  }
+
   function plazaMemberId(code) { return P2P_PREFIX + "p-" + code; }
   const isPeer = (s) => typeof s === "string" && s.length <= 80 && /^[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)*$/.test(s);
   const isCount = (x) => Number.isInteger(x) && x >= 0 && x <= 1000000;
@@ -768,7 +788,8 @@
     EXPORT_MARK, exportHtml, exportFileName, htmlTitle, importCheck,
     P2P_HOST, P2P_KEY, P2P_PREFIX, P2P_ICE, P2P_CODE_CHARS, P2P_CODE_LEN, P2P_CHUNK, P2P_WAIT_MS,
     p2pCode, p2pNormCode, p2pPeerId, p2pSocketUrl, p2pPackets, p2pTake,
-    PLAZA_HUB_ID, PLAZA_HUB_IDS, plazaNextSlot, iceKind, iceSummary, PLAZA_MAX, PLAZA_SHELF_MAX, plazaMemberId, normShelf, normStats, bumpStats, shelfItems, plazaScore, plazaCatalog, plazaParse,
+    PLAZA_RELAY_HI, PLAZA_DIRECT_WAIT_MS, PLAZA_RELAY_WAIT_MS, PLAZA_RELAY_PING_MS, PLAZA_RELAY_DEAD_MS, PLAZA_RELAY_GAP_MS, plazaRelayWrap, plazaRelayRead,
+    PLAZA_HUB_ID, PLAZA_HUB_IDS, plazaNextSlot, iceKind, iceSummary,PLAZA_MAX, PLAZA_SHELF_MAX, plazaMemberId, normShelf, normStats, bumpStats, shelfItems, plazaScore, plazaCatalog, plazaParse,
     DEFAULT_LIMIT, DEFAULT_LOCK_MIN, validLimit, validLockMin, normLock, settleLock, lockInfo, countChange, quizCut, clock,
     PRICES, DEFAULT_BUDGET, validBudget, priceOf, costOf, maxCostOf, normSpend, addSpend, budgetInfo, usd
   };

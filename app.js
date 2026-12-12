@@ -1169,8 +1169,8 @@
   async function toggleShelf(n) {
     const on = shelf.indexOf(n) >= 0;
     if (!on && shelf.length >= C.PLAZA_SHELF_MAX) { $("ioError").textContent = "棚に置けるのは " + C.PLAZA_SHELF_MAX + " 作品までです"; return; }
-    if (!on && !(await kvGet("plazaOk")) && !confirm(PLAZA_ASK)) return;
-    if (!on) await kvPut("plazaOk", true).catch(() => {});
+    if (!on && (await kvGet("plazaOk")) !== PLAZA_OK && !confirm(PLAZA_ASK)) return;
+    if (!on) await kvPut("plazaOk", PLAZA_OK).catch(() => {});
     shelf = on ? shelf.filter((x) => x !== n) : shelf.concat([n]);
     try { await kvPut("shelf", shelf); } catch (e) { /* 開いている間だけ */ }
     $("ioError").textContent = "";
@@ -1184,7 +1184,9 @@
   // 中継（PeerJS の公開サーバー）で決まった名前を先に取った端末がまとめ役になり、ほかの端末はまとめ役と WebRTC でつながる。
   // まとめ役は、棚の一覧（人気の順）を配り、受け取りの頼み・作品の中身・👍 を宛先へ回す（作品の中身はまとめ役の端末を通る）。
   // 届いた作品は、ファイルの取り込みと同じ確かめ（importCheck と確かめの窓）を通してから足す。
-  const PLAZA_ASK = "🌐 広場について\n\n広場では、ゲーム工房を開いている知らない人と作品をやり取りします。\n・棚に置いた作品は、広場にいる誰でも受け取れます（作品の中身は、まとめ役の人の端末も通ります）。\n・受け取った作品は、遊べば中身が分かるので、人に見られて困るものは置かないでください。\n・知らない人の作品で、API キーやパスワードを聞かれても入れないでください。\n・👍 や受け取られた数は、ごまかせるので目安です。\n\n使いますか？";
+  const PLAZA_ASK = "🌐 広場について\n\n広場では、ゲーム工房を開いている知らない人と作品をやり取りします。\n・棚に置いた作品は、広場にいる誰でも受け取れます（作品の中身は、まとめ役の人の端末も通ります）。\n・端末どうしが直接つながらないときは、作品の中身が、つなぎ役の中継のサーバー（PeerJS の公開サーバー）も通ります（サーバーの上では読める形です）。\n・受け取った作品は、遊べば中身が分かるので、人に見られて困るものは置かないでください。\n・知らない人の作品で、API キーやパスワードを聞かれても入れないでください。\n・👍 や受け取られた数は、ごまかせるので目安です。\n\n使いますか？";
+  // 確かめの窓の版。文を変えたら上げる（前の文で「はい」と答えた人にも、もう一度出す）。2＝中継のサーバーも通ることを足した（#165 の返事「B」）
+  const PLAZA_OK = 2;
   let plaza = null;
 
   function relaySocket(id, onMsg, onClose) {
@@ -1219,6 +1221,7 @@
     P.shelves.clear();
     P.hub = false;
     P.recv.clear();
+    P.relayChain = Promise.resolve();
   }
   function plazaClose() {
     const P = plaza;
@@ -1251,16 +1254,91 @@
     };
     pc.onconnectionstatechange = () => {
       if (pc.connectionState !== "failed" || plaza !== P) return;
-      if (P.hub) hubDrop(peer);
-      else plazaRejoin(P.hubLink && P.hubLink.opened ? "left" : "reach");
+      // もう別のつなぎ方（中継のサーバー経由）に替わった相手の、古い通り道の知らせは読み飛ばす
+      if (P.hub) { const l = P.links.get(peer); if (l && l.pc === pc) hubDrop(peer); return; }
+      if (!P.hubLink || P.hubLink.pc !== pc) return;
+      if (P.hubLink.opened) plazaRejoin("left");
+      else plazaViaRelay(P, r);
     };
     return pc;
+  }
+  // ---- 中継のサーバー経由（#165 の返事「B」。core.js の「まとめ役に直接つながらないときは」） ----
+  // 中継のサーバーへ 1 つ送る。続けて送るときは間をあけ、送り待ちがたまっていれば減るまで待つ。送れたら true
+  function relaySend(P, dst, raw) {
+    const r = P.ws;
+    const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+    const job = P.relayChain.then(async () => {
+      for (let i = 0; i < 100 && plaza === P && P.ws === r && r && r.ws.readyState === 1 && r.ws.bufferedAmount > 256 * 1024; i++) await wait(100);
+      if (plaza !== P || P.ws !== r || !r || r.ws.readyState !== 1) return false;
+      r.send("CANDIDATE", dst, C.plazaRelayWrap(raw));
+      await wait(C.PLAZA_RELAY_GAP_MS);
+      return true;
+    });
+    P.relayChain = job.catch(() => false);
+    return job;
+  }
+  // 広場の人: まとめ役に直接つながらなかったので、中継のサーバー経由でつなぐ。返事が無ければ（前の版のまとめ役・止まっているまとめ役）、別の入り口へ
+  function plazaViaRelay(P, r) {
+    if (plaza !== P || P.closed || P.ws !== r || (P.hubLink && P.hubLink.relay)) return;
+    const old = P.hubLink;
+    if (old && old.pc && old.pc.kinds) P.ice = "（" + C.iceSummary(old.pc.kinds) + "）";
+    const link = { pc: null, dc: null, opened: false, relay: true, seen: 0 };
+    P.hubLink = link;
+    closeLink(old);
+    if (r.ws.readyState !== 1) { plazaRejoin("relay"); return; }
+    r.send("CANDIDATE", P.hubId, C.plazaRelayWrap(C.PLAZA_RELAY_HI));
+    P.ui.status.textContent = "まとめ役に直接つながらないので、中継のサーバー経由でつないでいます…";
+    P.timers.push(setTimeout(() => { if (plaza === P && P.hubLink === link && !link.opened) plazaRejoin("reach"); }, C.PLAZA_RELAY_WAIT_MS));
+    P.timers.push(setInterval(() => {
+      if (plaza !== P || P.hubLink !== link || !link.opened) return;
+      if (Date.now() - link.seen > C.PLAZA_RELAY_DEAD_MS) { plazaRejoin("left"); return; }
+      r.send("CANDIDATE", P.hubId, C.plazaRelayWrap(C.PLAZA_RELAY_HI));
+    }, C.PLAZA_RELAY_PING_MS));
+  }
+  // 広場の人: 中継のサーバー経由で、まとめ役から届いた
+  function plazaRelayIn(P, payload) {
+    const link = P.hubLink;
+    const raw = C.plazaRelayRead(payload);
+    if (!raw || !link || !link.relay) return;
+    link.seen = Date.now();
+    if (raw === C.PLAZA_RELAY_HI) {
+      if (link.opened) return;
+      link.opened = true;
+      P.tries = 0;
+      P.fails[P.slot] = 0;
+      P.noDirect[P.slot] = true;   // 次に入り直すときは、直接を待たずに中継のサーバー経由でつなぐ
+      P.ui.status.textContent = "広場に入りました（まとめ役に直接つながらなかったので、中継のサーバー経由です。作品の受け渡しは少し遅くなります）";
+      plazaShelfChanged();
+      return;
+    }
+    if (link.opened) plazaFromHub(raw);
+  }
+  // まとめ役: 中継のサーバー経由で、広場の人から届いた
+  function hubRelayIn(P, from, payload) {
+    const raw = C.plazaRelayRead(payload);
+    if (!raw || from.indexOf(C.P2P_PREFIX + "p-") !== 0) return;
+    let l = P.links.get(from);
+    if (raw === C.PLAZA_RELAY_HI) {
+      if (!l || !l.relay) {
+        if (l && l.dc && l.dc.readyState === "open") return;   // 直接つながっている人は、そのまま
+        if (!l && P.links.size >= C.PLAZA_MAX) return;
+        const link = { pc: null, dc: null, relay: true, seen: Date.now() };
+        P.links.set(from, link);
+        closeLink(l);
+        l = link;
+        hubBroadcast();
+      }
+      l.seen = Date.now();
+      P.ws.send("CANDIDATE", from, C.plazaRelayWrap(C.PLAZA_RELAY_HI));
+      return;
+    }
+    if (l && l.relay) { l.seen = Date.now(); hubHandle(from, raw); }
   }
 
   async function plazaOpen() {
     if (plaza) return;
-    if (!(await kvGet("plazaOk")) && !confirm(PLAZA_ASK)) return;
-    await kvPut("plazaOk", true).catch(() => {});
+    if ((await kvGet("plazaOk")) !== PLAZA_OK && !confirm(PLAZA_ASK)) return;
+    await kvPut("plazaOk", PLAZA_OK).catch(() => {});
     const box = $("plazaBox");
     box.textContent = "";
     box.hidden = false;
@@ -1288,7 +1366,7 @@
     plaza = {
       me: "", hub: false, ws: null, hubLink: null, links: new Map(), shelves: new Map(), cat: [], people: 0,
       recv: new Map(), got: new Set(), liked: new Set(), gave: new Set(), thanked: new Set(), sendChain: Promise.resolve(),
-      timers: [], closed: false, tries: 0, slot: 0, hubId: C.PLAZA_HUB_ID, fails: C.PLAZA_HUB_IDS.map(() => 0), why: "", ui: { status, err, hint, list, leave }
+      timers: [], closed: false, tries: 0, slot: 0, hubId: C.PLAZA_HUB_ID, fails: C.PLAZA_HUB_IDS.map(() => 0), noDirect: C.PLAZA_HUB_IDS.map(() => false), relayChain: Promise.resolve(), why: "", ui: { status, err, hint, list, leave }
     };
     plazaHint();
     plazaJoin();
@@ -1317,6 +1395,12 @@
           + (P.slot ? "。入り口 1 のまとめ役につながらなかったので、入り口 " + (P.slot + 1) + " にいます。入り口 1 の人とは別の広場です" + (P.ice || "") : "");
         plazaShelfChanged();
         hubBroadcast();
+        // 中継のサーバー経由の人は、生きている印がしばらく無ければ外す
+        P.timers.push(setInterval(() => {
+          if (plaza !== P || !P.hub) return;
+          const now = Date.now();
+          for (const [peer, l] of Array.from(P.links)) if (l.relay && now - l.seen > C.PLAZA_RELAY_DEAD_MS) hubDrop(peer);
+        }, C.PLAZA_RELAY_PING_MS));
         return;
       }
       if (m.type === "ID-TAKEN") { r.close(); plazaAsMember(); return; }
@@ -1338,6 +1422,8 @@
       if (plaza !== P) return;
       if (m.type === "OPEN") {
         const hubId = P.hubId;
+        // この入り口で前に直接つながらなかったときは、待たずに中継のサーバー経由でつなぐ（#165 の返事「B」）
+        if (P.noDirect[P.slot]) { plazaViaRelay(P, r); return; }
         const pc = plazaPc(P, hubId, r);
         const dc = pc.createDataChannel("plaza", { ordered: true });
         const link = { pc, dc, opened: false };
@@ -1351,21 +1437,30 @@
           plazaShelfChanged();
         };
         dc.onmessage = (ev) => plazaFromHub(ev.data);
-        dc.onclose = () => { if (plaza === P && P.hubLink === link) plazaRejoin(link.opened ? "left" : "reach"); };
+        dc.onclose = () => {
+          if (plaza !== P || P.hubLink !== link) return;
+          if (link.opened) plazaRejoin("left");
+          else plazaViaRelay(P, r);
+        };
         await pc.setLocalDescription(await pc.createOffer());
         r.send("OFFER", hubId, { sdp: descOf(pc) });
         P.ui.status.textContent = "まとめ役につないでいます…";
-        // つながる見込みのある組み合わせなら、TURN を通しても十数秒で開く。開かなければ、このまとめ役は避けて入り直す
-        P.timers.push(setTimeout(() => { if (plaza === P && P.hubLink === link && !link.opened) plazaRejoin("reach"); }, 20000));
+        // つながる組み合わせなら数秒で開く。開かなければ、同じまとめ役に中継のサーバー経由でつなぐ（#165 の返事「B」。前は別の入り口へ移っていた）
+        P.timers.push(setTimeout(() => { if (plaza === P && P.hubLink === link && !link.opened) plazaViaRelay(P, r); }, C.PLAZA_DIRECT_WAIT_MS));
         return;
       }
       if (m.src !== P.hubId) { if (m.type === "ERROR" || m.type === "ID-TAKEN") throw p2pServerError(m); return; }
-      if (m.type === "ANSWER" && P.hubLink && m.payload && m.payload.sdp) { await P.hubLink.pc.setRemoteDescription(m.payload.sdp); return; }
-      if (m.type === "CANDIDATE" && P.hubLink && m.payload && m.payload.candidate) { try { await P.hubLink.pc.addIceCandidate(m.payload.candidate); } catch (e) { /* 飛ばす */ } return; }
-      if ((m.type === "EXPIRE" || m.type === "LEAVE") && !(P.hubLink && P.hubLink.opened)) plazaRejoin("left");   // まとめ役が抜けた
+      const viaRelay = !!(P.hubLink && P.hubLink.relay);
+      if (m.type === "CANDIDATE" && m.payload && m.payload.plz !== undefined) { if (viaRelay) plazaRelayIn(P, m.payload); return; }
+      if (m.type === "ANSWER" && P.hubLink && P.hubLink.pc && m.payload && m.payload.sdp) { await P.hubLink.pc.setRemoteDescription(m.payload.sdp); return; }
+      if (m.type === "CANDIDATE" && P.hubLink && P.hubLink.pc && m.payload && m.payload.candidate) { try { await P.hubLink.pc.addIceCandidate(m.payload.candidate); } catch (e) { /* 飛ばす */ } return; }
+      // まとめ役が抜けた（中継のサーバー経由のときは、つながったあとでも、届け先がいないと知らされる）
+      if ((m.type === "EXPIRE" || m.type === "LEAVE") && (viaRelay || !(P.hubLink && P.hubLink.opened))) plazaRejoin("left");
     }, () => {
-      // まとめ役とつながったあとは、中継が切れてもかまわない
-      if (plaza === P && P.ws === r && !(P.hubLink && P.hubLink.opened)) plazaRejoin(r.opened ? "reach" : "relay");
+      // まとめ役と直接つながったあとは、中継が切れてもかまわない。中継のサーバー経由のときは、入り直す
+      if (plaza !== P || P.ws !== r) return;
+      if (P.hubLink && P.hubLink.relay && P.hubLink.opened) plazaRejoin("left");
+      else if (!(P.hubLink && P.hubLink.opened)) plazaRejoin(r.opened ? "reach" : "relay");
     });
     r.member = true;
     P.ws = r;
@@ -1378,14 +1473,14 @@
     P.tries++;
     P.why = why || "left";
     if (P.why === "reach") P.fails[P.slot] = (P.fails[P.slot] || 0) + 1;
-    const ice = P.why === "reach" && P.hubLink && P.hubLink.pc.kinds ? "（" + C.iceSummary(P.hubLink.pc.kinds) + "）" : "";
+    const ice = P.why === "reach" && P.hubLink && P.hubLink.pc && P.hubLink.pc.kinds ?"（" + C.iceSummary(P.hubLink.pc.kinds) + "）" : "";
     if (ice) P.ice = ice;
     plazaReset(P);
     plazaRender();
     if (P.tries > 8) {
       plazaLost(P.why === "relay"
         ? "広場の中継のサーバーにつながりませんでした（通信が無いか、中継が混んでいる・止まっている見込み。少し時間をおいてから）"
-        : "まとめ役の端末につながりませんでした（回線の組み合わせによっては、端末どうしがつながらないことがあります。Wi-Fi とモバイル回線を切り替えると、つながることがあります）" + (P.ice || ""));
+        : "まとめ役の端末につながりませんでした（直接でも、中継のサーバー経由でも返事がありませんでした。まとめ役の端末が止まっているか、前の版のままの見込み。Wi-Fi とモバイル回線を切り替えると、つながることがあります）" + (P.ice || ""));
       return;
     }
     P.ui.status.textContent = (P.why === "relay" ? "中継のサーバーにつながりませんでした" : P.why === "reach" ? "まとめ役につながらなかったので、別の入り口を試します" + ice : "まとめ役が抜けました")
@@ -1406,7 +1501,7 @@
         link.dc = e.channel;
         link.dc.onopen = () => hubBroadcast();
         link.dc.onmessage = (ev) => hubHandle(from, ev.data);
-        link.dc.onclose = () => hubDrop(from);
+        link.dc.onclose = () => { if (P.links.get(from) === link) hubDrop(from); };
       };
       await pc.setRemoteDescription(m.payload.sdp);
       await pc.setLocalDescription(await pc.createAnswer());
@@ -1414,9 +1509,10 @@
       P.timers.push(setTimeout(() => { if (plaza === P && P.links.get(from) === link && !(link.dc && link.dc.readyState === "open")) hubDrop(from); }, 30000));
       return;
     }
+    if (m.type === "CANDIDATE" && m.payload && m.payload.plz !== undefined) { hubRelayIn(P, from, m.payload); return; }
     if (m.type === "CANDIDATE") {
       const l = P.links.get(from);
-      if (l && m.payload && m.payload.candidate) { try { await l.pc.addIceCandidate(m.payload.candidate); } catch (e) { /* 飛ばす */ } }
+      if (l && l.pc && m.payload && m.payload.candidate) { try { await l.pc.addIceCandidate(m.payload.candidate); } catch (e) { /* 飛ばす */ } }
       return;
     }
     if (m.type === "LEAVE" || m.type === "EXPIRE") hubDrop(from);
@@ -1438,6 +1534,7 @@
     const raw = JSON.stringify(obj);
     if (peer === P.me) { plazaFromHub(raw); return; }
     const l = P.links.get(peer);
+    if (l && l.relay) { relaySend(P, peer, raw); return; }   // 中継のサーバー経由の人へ
     if (l && l.dc && l.dc.readyState === "open") { try { l.dc.send(raw); } catch (e) { hubDrop(peer); } }
   }
   // 一覧を配る（続けて変わったときは 0.3 秒まとめる）
@@ -1474,6 +1571,7 @@
     if (!P || P.closed) return false;
     const raw = JSON.stringify(obj);
     if (P.hub) { hubHandle(P.me, raw); return true; }
+    if (P.hubLink && P.hubLink.relay) return P.hubLink.opened ? relaySend(P, P.hubId, raw) : false;   // 中継のサーバー経由
     const dc = P.hubLink && P.hubLink.dc;
     if (!dc || dc.readyState !== "open") return false;
     if (dc.bufferedAmount > 1024 * 1024) {
@@ -1569,7 +1667,7 @@
     const list = P.ui.list;
     list.textContent = "";
     const others = P.cat.filter((it) => it.o !== P.me);
-    if (P.people) P.ui.status.textContent = "🌐 いま広場に " + P.people + " 人" + (P.hub ? "（あなたが まとめ役）" : "") + "・棚の作品 " + P.cat.length;
+    if (P.people) P.ui.status.textContent = "🌐 いま広場に " + P.people + " 人" + (P.hub ? "（あなたが まとめ役）" : P.hubLink && P.hubLink.relay ? "（中継のサーバー経由）" : "") + "・棚の作品 " + P.cat.length;
     if (!P.cat.length) { list.appendChild(el("li", "note", P.people ? "まだ誰も棚に作品を置いていません" : "")); return; }
     let rank = 0;
     for (const it of P.cat) {
