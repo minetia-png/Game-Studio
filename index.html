@@ -69,6 +69,8 @@
       </div>
       <p class="note mkNote" id="mkNote">このまま待ってね。ほかのタブを見ていても作り続けます（アプリを閉じると止まります）</p>
       <p class="error" id="mkErr" role="alert"></p>
+      <!-- うまく作れなかったとき（#189）: 同じ指示・同じ作り方でもう一度送る。指示の欄は消していないので、OK で戻って書き直してもよい -->
+      <button type="button" id="mkRetry" hidden>🔁 もう一度送る</button>
       <button type="button" id="mkClose" hidden>OK</button>
     </div>
     <!-- ロックの欄（Issue #41）: 作り変えの回数が上限に着いたら、明けるまでの残りと 10 問テストの入口 -->

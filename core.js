@@ -5,7 +5,7 @@
   "use strict";
 
   // アプリのバージョン（#44 の返事）。sw.js の VERSION と同じ文字にする（テストで確かめる）。中身を変えたら両方を上げる。
-  const APP_VERSION = "crypto_lab_game-v60";
+  const APP_VERSION = "crypto_lab_game-v61";
   /** sw.js の中身から VERSION を読む。読めなければ null。 */
   function parseSwVersion(text) {
     const m = /const VERSION = "([^"]+)"/.exec(String(text || ""));
@@ -351,19 +351,51 @@
     return prev + more;
   }
 
-  /** AI の返事から「何を変えたか」と HTML を取り出す。取り出せなければ投げる。 */
+  /**
+   * AI の返事から「何を変えたか」と HTML を取り出す。取り出せなければ投げる。
+   * 囲みの書き方の揺れも受ける（#189）: ```HTML・```htm・言葉の無い ``` のすぐ後が <!DOCTYPE か <html のもの・
+   * 囲みが無く <!DOCTYPE html> か <html> から </html> まで書いたもの。囲みが閉じていなくても </html> があれば、そこまでを使う。
+   * HTML がまったく無いときは、err.noHtml を立てて投げる（app.js が 1 回だけ HTML を頼み直す）。
+   */
   function splitReply(text) {
-    const OPEN = "```html";
-    const start = text.indexOf(OPEN);
-    if (start < 0) throw new Error("AI の返事に HTML の囲み（```html）がありませんでした");
-    const rest = text.slice(start + OPEN.length);
-    const end = rest.lastIndexOf("```");
-    if (end < 0) throw new Error("AI の返事の HTML の囲みが閉じていませんでした");
-    const html = rest.slice(0, end).trim();
+    text = String(text || "");
+    // いちばん後ろの </html> の終わりの位置（無ければ -1）
+    const lastClose = (s) => { const m = /<\/html\s*>(?![\s\S]*<\/html\s*>)/i.exec(s); return m ? m.index + m[0].length : -1; };
+    let start = -1, body = 0;
+    const tagged = /```[ \t]*html?\b[^\n]*\n?/i.exec(text);
+    if (tagged) { start = tagged.index; body = start + tagged[0].length; }
+    else {
+      const bare = /```[ \t]*\n\s*(?=<!doctype|<html)/i.exec(text);
+      if (bare) { start = bare.index; body = start + bare[0].length; }
+    }
+    let html;
+    if (start >= 0) {
+      const rest = text.slice(body);
+      const end = rest.lastIndexOf("```");
+      const close = lastClose(rest);
+      if (end >= 0) html = rest.slice(0, end);
+      else if (close >= 0) html = rest.slice(0, close);
+      else throw new Error("AI の返事の HTML の囲みが閉じていませんでした");
+    } else {
+      const open = text.search(/<!doctype html|<html[\s>]/i);
+      const close = lastClose(text);
+      if (open < 0 || close <= open) {
+        const err = new Error("AI の返事に HTML の囲み（```html）がありませんでした");
+        err.noHtml = true;
+        throw err;
+      }
+      start = open;
+      html = text.slice(open, close);
+    }
+    html = html.trim();
     if (!html || html.indexOf("<") < 0) throw new Error("AI の返事の HTML が空でした");
     if (html.length > MAX_HTML) throw new Error("AI の返事の HTML が大きすぎます（2 MB まで）");
     return { note: text.slice(0, start).trim(), html };
   }
+
+  // HTML の無い返事（説明や質問だけ・調べた結果だけ）が来たとき、1 回だけ添えて頼み直す文（#189）
+  const NO_HTML_PROMPT = "\n\n（前に頼んだときの返事には、ゲームの HTML がありませんでした。質問や説明は要りません。" +
+    "分からない所は自分で決めて、1 つの HTML ファイルの全部を ```html と ``` で囲んで書いてください）";
 
   /** 履歴の 1 件。n は 1 から。from は元にした版（新しく作ったときは null）。 */
   function makeVersion(n, o) {
@@ -779,7 +811,7 @@
     APP_VERSION, parseSwVersion, shortVersion,
     ENDPOINT, MAX_HTML, MAX_TOKENS, MAX_INSTRUCTION, DEFAULT_MODEL, MODELS, CREW, SYSTEM,
     MAX_RESEND, shouldResend, LOST_MESSAGE,
-    MAX_CONTINUE, CONTINUE_PROMPT, CUT_MESSAGE, readReply, continueMessages, joinContinuation,
+    MAX_CONTINUE, CONTINUE_PROMPT, CUT_MESSAGE, NO_HTML_PROMPT, readReply, continueMessages, joinContinuation,
     GENRES, GENRE_PLAY, pickGenres, genreInstruction,
     SAMPLE_MAX_TOKENS, SYSTEM_SAMPLE, sampleInstruction, sampleMessage, applyEdits,
     TRIAL_MS, TRIAL_MAX_ERRORS, trialErrors, fixInstruction,

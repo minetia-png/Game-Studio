@@ -300,7 +300,7 @@ p.field { margin-bottom: 6px; }
 .making.done .mkBar span { width: 100% !important; background: #4f9a5b; animation: none; }
 .making.fail { border-color: #b3261e; background: #fdecea; }
 .making.fail .mkBar span { background: #c0392b; animation: none; }
-#mkClose { margin-top: 8px; min-width: 120px; }
+#mkClose, #mkRetry { margin-top: 8px; min-width: 120px; }
 @keyframes hammer { 0%, 100% { transform: rotate(-35deg); } 50% { transform: rotate(25deg); } }
 @keyframes twinkle { 0%, 100% { opacity: 0; transform: scale(.5); } 50% { opacity: 1; transform: scale(1.2); } }
 @keyframes stripes { from { background-position: 0 0; } to { background-position: 28px 0; } }

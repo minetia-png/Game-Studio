@@ -393,6 +393,21 @@
     return text;
   }
 
+  // 全部書いてもらうゲームの返事から HTML を取り出す（#189）。返事に HTML がまったく無い（説明や質問だけ・調べた結果だけ）ときは、
+  // 「HTML を囲んで全部書いて」と添えて 1 回だけ頼み直す（調べ直さない。予算を超えうるなら頼み直さず、元のエラーを出す）。
+  async function askGameHtml(user, onStep, search, onRetry) {
+    try {
+      return C.splitReply(await askGame(user, onStep, search));
+    } catch (e) {
+      if (!e || !e.noHtml) throw e;
+      const again = user + C.NO_HTML_PROMPT;
+      const system = C.gameSystem(funText);
+      if (C.budgetInfo(spend, settings.budget, C.maxCostOf(settings.model, again, system)).wouldOver) { fillBudget(); throw e; }
+      if (onRetry) onRetry();
+      return C.splitReply(await askGame(again, onStep, false));
+    }
+  }
+
   // 作る前に人気のゲームを調べる（#104 の返事）: search のときだけ、ウェブ検索の道具と調べ方の前書きを付けて送る。
   // 検索が長いと、サーバーが途中で止める（pause_turn）。止まった中身をそのまま付けて、MAX_PAUSE 回まで続きを頼み、中身をつなぐ。
   async function callAiMaybeSearch(user, opt, search) {
@@ -556,6 +571,7 @@
       $("mkTitle").textContent = search ? "AI が人気のゲームを調べて作っています" : fast ? "AI がサンプルを仕上げています" : "AI がゲームを作っています";
       $("mkErr").textContent = "";
       $("mkClose").hidden = true;
+      $("mkRetry").hidden = true;
       $("mkNote").hidden = false;
       $("mkS1").className = "ok";
       $("mkS2").className = "on";
@@ -581,8 +597,9 @@
       $("mkTitle").textContent = "😢 うまく作れませんでした";
       $("mkS2").className = "";
       $("mkNote").hidden = true;
-      $("mkErr").textContent = msg;
+      $("mkErr").textContent = msg + " （書いた指示は消していません。🔁 で同じ頼みをもう一度送れます）";
       $("mkClose").hidden = false;
+      $("mkRetry").hidden = false;
       try { sfx.bad(); } catch (e) { /* 音なしで続ける */ }
     },
     end() {
@@ -591,9 +608,21 @@
     }
   };
   $("mkClose").addEventListener("click", () => making.end());
+  // 🔁 もう一度送る（#189）: 失敗した回と同じ指示・作り方で送り直す。ジャンルのボタンからの回なら、そのジャンルのサンプルからもう一度。
+  // 送るときの確かめ（API キー・予算・ロック）は「🚀 送る」と同じ。失敗した回の払いは戻らない（AI の返事は使えなかったので、続きからはできない）
+  $("mkRetry").addEventListener("click", () => {
+    if (busy) return;
+    making.end();
+    genreAsk = lastGenre;
+    const form = $("askForm");
+    if (form.requestSubmit) form.requestSubmit();
+    else form.dispatchEvent(new Event("submit", { cancelable: true }));
+    if (!busy) genreAsk = false;
+  });
 
   let resent = 0;   // 画面が隠れた間に通信が切れて、送り直した回数（#74。送るたびに 0 に戻す）
   let busy = false;
+  let lastGenre = false;   // 最後に送った回の genreAsk（🔁 もう一度送る で使う。#189）
   let genreAsk = false;   // いま送っているのが「🤖 AI に作ってもらう」のジャンルのボタンからなら、そのジャンルの名前（#72）。ちがえば false
   $("askForm").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -601,6 +630,7 @@
     $("askError").textContent = "";
     // ジャンルのボタンからで、そのジャンルのサンプルがあれば、サンプルを送って「書き換える所だけ」を返してもらう（#90。返事が短いので早い）
     const genre = genreAsk;
+    lastGenre = genre;
     // 「一から作る」（#121 の返事。#137 から既定は切）を入れたときだけ サンプルを使わず、ジャンルごとの遊びの芯と画面の向きを渡して 全部書いてもらう（違う画面になるが、1〜3 分かかる）
     const sample = genre && S && !settings.genreScratch ? S.sampleHtml(genre) : null;
     const instruction = sample ? C.sampleInstruction(genre) : $("instruction").value.trim();
@@ -651,7 +681,9 @@
       const raw = sample ? C.readReply(await callAiMaybeSearch(userText, { system: C.sampleSystem(funText), maxTokens: C.SAMPLE_MAX_TOKENS }, search)).text : "";
       let reply = sample
         ? C.applyEdits(sample, raw)
-        : C.splitReply(await askGame(userText, onStep, search));
+        : await askGameHtml(userText, onStep, search, () => {
+          $("mkTitle").textContent = "🔁 AI の返事にゲームが無かったので、もう一度頼んでいます";
+        });
       // 試運転（#104 の返事）: 作品にする前に動かしてエラーを集め、出たら直す（サンプルは書き換えを戻す、全部書いたものは AI に 1 回直してもらう）
       reply = await checkReply(reply, sample, raw, onStep);
       const v = C.makeVersion(C.nextN(versions), {
