@@ -620,6 +620,26 @@
     if (!busy) genreAsk = false;
   });
 
+  // 🎤 声で（#192）: ページから端末の音声入力（キーボードのマイク）を直接は呼べないので、指示の欄に入って（スマホはキーボードが出る）、
+  // その 🎤 を押すよう案内する。声を聞き取るのは端末で、この app は声を受け取らず、どこへも送らない（ブラウザの音声認識 API は使わない）
+  function micHintText() {
+    const touch = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+    if (touch) return "🎤 キーボードの マイク を押して話してください（iPhone は右下か空白キーの横、Android は上の列の 🎤）";
+    return "🎤 PC の音声入力: Windows は Windows キー＋H、Mac は fn（🌐）キーを 2 回";
+  }
+  $("mic").addEventListener("click", () => {
+    const box = $("instruction");
+    box.focus();   // 押した操作の中で入るので、iPhone でもキーボードが出る
+    const end = box.value.length;
+    try { box.setSelectionRange(end, end); } catch (e) { /* 選べない端末はそのまま */ }
+    const hint = $("micHint");
+    hint.textContent = micHintText();
+    hint.hidden = false;
+  });
+  // 字が入ったら、送ったら、案内を消す
+  $("instruction").addEventListener("input", () => { $("micHint").hidden = true; });
+  $("askForm").addEventListener("submit", () => { $("micHint").hidden = true; });
+
   let resent = 0;   // 画面が隠れた間に通信が切れて、送り直した回数（#74。送るたびに 0 に戻す）
   let busy = false;
   let lastGenre = false;   // 最後に送った回の genreAsk（🔁 もう一度送る で使う。#189）

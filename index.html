@@ -100,9 +100,12 @@
       </div>
       <div class="row sendRow">
         <button type="submit" id="send" title="AI に送る" aria-label="AI に送る">🚀 送る</button>
+        <!-- 声で書く（#192）: 押すと指示の欄に入り、スマホのキーボードが出る。その 🎤 で端末の音声入力を使う（この app は声をどこへも送らない） -->
+        <button type="button" id="mic" class="micBtn" title="声で書く（キーボードの 🎤 で話す）" aria-label="声で書く" aria-describedby="micHint">🎤 声で</button>
         <!-- 作り変えられる回数: アイコンと数だけ。くわしくは title に -->
         <span class="chip" id="leftCount"><span class="chipIcon" aria-hidden="true">🔨</span><span id="leftDots" class="leftDots" aria-hidden="true"></span><span>あと <b id="leftNum"></b> 回</span></span>
       </div>
+      <p class="note micHint" id="micHint" aria-live="polite" hidden></p>
       <p class="note" id="status" aria-live="polite"></p>
       <p class="error" id="askError" role="alert"></p>
 

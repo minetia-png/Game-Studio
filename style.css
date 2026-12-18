@@ -51,6 +51,9 @@ button { min-width: 44px; }
 .ask .askIcon { font-size: 26px; line-height: 1.4; flex: none; }
 .ask textarea, .ask input { flex: 1; min-width: 0; }
 #send { font-size: 17px; padding: 10px 18px; }
+/* 🎤 声で（#192）: 送るの横。主役（茶）ではないので白地 */
+.micBtn { font-size: 17px; padding: 10px 14px; }
+.micHint { margin: 6px 0 0; color: #5e3a17; }
 .pickRow { margin-top: 16px; }
 .rowIcon { font-size: 24px; flex: none; }
 .resetRow { margin-top: 28px; }
