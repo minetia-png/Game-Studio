@@ -258,13 +258,15 @@ const SCENE_FNS = {   // 場面の名前 → 描き方（THEMES の scene で選
     scStars(s, 70, "#fff"); scGrid(s, 1.8, 6, CFG.line, 0.45);
     return 1;
   },
-  castle: function (s) {   // 城の前の野原（3 本の土の道・道ばたの旗・手前の城壁）
-    scHills(s, CFG.ground, 0.6, 0.03); scGround(CFG.ground);
-    g.fillStyle = CFG.road; for (var j = 0; j < 3; j++) scStrip(LX[j] - 0.3, LX[j] + 0.3, -0.4, 40);
-    scMarks(s, 1.5, null, 1.95, 2);
-    var u = unit(), y = H * 0.94;
-    g.fillStyle = CFG.line; g.fillRect(0, y, W, H - y);
-    for (var x = 0; x < W; x += u * 2) g.fillRect(x, y - u * 0.7, u, u * 0.7);
+  map: function () {   // 上から見た 野原（草の地・草の点・ちらばる木の絵文字。曲がった道・空き地・城は 型 build が描く。#186 で 前の castle〔3 本の道を奥から見る〕から替えた）
+    g.fillStyle = CFG.ground; g.fillRect(0, 0, W, H);
+    var u = unit(), i;
+    g.fillStyle = CFG.sky[1]; g.globalAlpha = 0.3;
+    for (i = 0; i < 70; i++) g.fillRect(scR(i) * W, scR(i + 200) * H, u * 0.25, u * 0.25);
+    g.globalAlpha = 0.6; g.fillStyle = "#000"; g.font = (u * 1.4) + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+    for (i = 0; i < 10; i++) g.fillText(CFG.side, scR(i + 7) * W, scR(i + 31) * H);
+    g.globalAlpha = 1;
+    return 1;
   },
   stage: function (s) {   // 舞台（光る 3 本の道・拍で動く棒・ゆれるライト）
     scGround(CFG.ground); scEq(CFG.line);
@@ -1245,106 +1247,153 @@ var game = {
 
     // ---- ここから下の 9 つは Issue #121 の返事（2026-12-08）で足した。ジャンルごとに違う遊び方にする（前は 6 つの型を ジャンルで使い回していて、同じに見えた）。
     // それぞれのジャンルで人気のゲームに共通する仕組みを 1 つ選んで芯にした（実在のゲームの名前・キャラクター・絵・ステージは まねしない）。
-    build: String.raw`// 建てて守る（Issue #121。タワーディフェンスの定番「置く・強くする・波を守る」）: 敵（CFG.foes）が 3 本の道を 城へ歩いてくる。
-// 道をタップすると その道に 塔（CFG.tower）を建てる（💰 がいる）。もう一度タップで 強くなる（Lv3 まで。うつ速さと力が上がる）。塔は 自分の道の いちばん近い敵を 自動でうつ。
-// 💰 は 時間と、たおした敵で増える（続けて たおすと コンボで多め）。波ごとに 少し休みがあり、次に来る道を ⚠ で先に見せる。のこり 3 割で ボス（CFG.boss。道を動く）。
-// 城の ❤ が 0 になる前に、時間まで守れば勝ち
-var foes = [], bolts = [], towers = [0, 0, 0], cool = [0, 0, 0], gold = 0, lives = 0, wave = 0, left = 0, spawnT = 0, restT = 0, next = [true, true, true], combo = 0, best = 0, comboT = 0, bossOn = false, msg = "", msgT = 0;
-function say(s) { msg = s; msgT = 1.5; }
-function costOf(i) { return CFG.cost * (towers[i] + 1); }
-function planWave() {   // 次の波。来る道を先に決めて ⚠ で見せる
-  wave++; left = 2 + wave * 2; restT = CFG.restSec; spawnT = 0;
-  next = [false, false, false]; next[rnd(3)] = true;
-  if (wave > 1) next[rnd(3)] = true;
-  if (wave > 3) next[rnd(3)] = true;
-  say("波 " + wave + "　⚠ の道に そなえよう");
+    build: String.raw`// 建てて守る（Issue #121。#186 で 上から見た地図に作り直した。前は 3 本の まっすぐな道を 奥から来るだけで、シューティングやレースと同じに見えた）:
+// タワーディフェンスの定番「曲がった道の わきに置く・強くする・波を守る」。敵は 曲がった道（PATHS）を 城（CFG.hero）へ歩いてくる。
+// 道のわきの 空き地（PADS の ○）を タップすると 塔（CFG.tower）を建てる（💰 がいる）。もう一度で 強くなる（Lv3 まで。届く輪が広がり、うつ速さと力が上がる。Lv3 は まわりの敵にも 効く）。
+// 塔は 輪の中で いちばん先へ進んだ敵を 自動でうつ。敵は 3 種類（ふつう CFG.foes・速い CFG.fast・かたい CFG.tough）。波ごとに 少し休みがあり、次の波の中身と 入口の ⚠ を 先に見せる。
+// 波 3 から 右の入口からも来る。のこり 4 割で ボス（CFG.boss）。💰 は 時間と、たおした敵で増える（続けて たおすと コンボで多め）。城の ❤ が 0 になる前に、時間まで守れば勝ち
+var PATHS = [   // 道の 曲がり角（地図の 横・たてを 0〜1 で）。2 本目は 波 3 から使う
+  [[0.12, -0.06], [0.12, 0.25], [0.85, 0.25], [0.85, 0.55], [0.15, 0.55], [0.15, 0.82], [0.5, 0.82], [0.5, 0.95]],
+  [[1.06, 0.4], [0.85, 0.4], [0.85, 0.55], [0.15, 0.55], [0.15, 0.82], [0.5, 0.82], [0.5, 0.95]]
+];
+var PADS = [[0.4, 0.12], [0.62, 0.4], [0.35, 0.4], [0.62, 0.69], [0.33, 0.69], [0.68, 0.9]];   // 塔を建てられる 空き地
+var KIND = { foe: { hp: 1, sp: 1, pay: 1, size: 0.1 }, fast: { hp: 0.6, sp: 1.7, pay: 1, size: 0.09 }, tough: { hp: 2.6, sp: 0.7, pay: 3, size: 0.13 }, boss: { hp: 1, sp: 0.75, pay: 20, size: 0.2 } };
+var foes = [], bolts = [], towers = [0, 0, 0, 0, 0, 0], cool = [0, 0, 0, 0, 0, 0], queue = [], gold = 0, lives = 0, wave = 0, spawnT = 0, restT = 0, combo = 0, best = 0, comboT = 0, bossOn = false, fired = 0, msg = "", msgT = 0;
+function say(s, t) { msg = s; msgT = t || 1.6; }
+function lay() {   // 地図の場所と大きさ（画面の大きさから 毎こま決める。よこ:たて は 3:4）
+  var top = 24 + unit() * 2.8, room = H * 0.97 - top, w = Math.min(W * 0.96, room * 0.75), h = Math.min(room, w / 0.75);
+  return { x0: (W - w) / 2, y0: top + (room - h) / 2, w: w, h: h, s: w };
 }
-function addFoe(l, boss) {
-  var tough = !boss && wave > 2 && Math.random() < 0.25, hp = boss ? CFG.bossHp : (CFG.foeHp + Math.floor(wave / 2) * CFG.hpUp) * (tough ? 2 : 1);
-  foes.push({ lane: l, x: LX[l], z: FAR, hp: hp, max: hp, hitT: 0, boss: !!boss, tough: tough, moveT: 2.5, ch: boss ? CFG.boss : tough ? CFG.tough : pick(CFG.foes) });
+function pt(L, a) { return { x: L.x0 + a[0] * L.w, y: L.y0 + a[1] * L.h }; }
+function along(L, path, d) {   // 道の始めから d（画面の点）進んだ所。end は 城に着いたか
+  for (var i = 1; i < path.length; i++) {
+    var a = pt(L, path[i - 1]), b = pt(L, path[i]), n = Math.hypot(b.x - a.x, b.y - a.y);
+    if (d <= n) return { x: a.x + (b.x - a.x) * d / n, y: a.y + (b.y - a.y) * d / n, end: false };
+    d -= n;
+  }
+  var e = pt(L, path[path.length - 1]);
+  return { x: e.x, y: e.y, end: true };
+}
+function at(x, y) { var road = Math.min(W * 0.3, H * 0.34); return { x: (x - W / 2) / road, y: (H * 0.92 - y) / road }; }   // 画面の場所を、手ごたえの部品の場所（奥行き 0）にする
+function padXY(i) { return pt(lay(), PADS[i]); }
+function reach(i) { return lay().s * CFG.range * (1 + 0.18 * (towers[i] - 1)); }
+function costOf(i) { return CFG.cost * (towers[i] + 1); }
+function planWave() {   // 次の波の中身を決めて 先に見せる。波 2 から 速い敵、波 3 から かたい敵と 右の入口
+  wave++; restT = CFG.restSec; spawnT = 0; queue = [];
+  var n = 3 + wave * 2, c = { foe: 0, fast: 0, tough: 0 }, i, k;
+  for (i = 0; i < n; i++) {
+    k = wave > 2 && i % 4 === 3 ? "tough" : wave > 1 && i % 3 === 1 ? "fast" : "foe";
+    c[k]++; queue.push({ kind: k, path: wave > 2 && i % 2 ? 1 : 0 });
+  }
+  say("波 " + wave + "　" + CFG.foes[0] + "×" + c.foe + (c.fast ? "　" + CFG.fast + "×" + c.fast : "") + (c.tough ? "　" + CFG.tough + "×" + c.tough : "") + (wave === 3 ? "　右からも 来る！" : ""), CFG.restSec + 1);
+}
+function addFoe(kind, path) {
+  var K = KIND[kind], hp = kind === "boss" ? CFG.bossHp : Math.max(1, Math.round((CFG.foeHp + Math.floor(wave / 2) * CFG.hpUp) * K.hp));
+  var ch = kind === "boss" ? CFG.boss : kind === "fast" ? CFG.fast : kind === "tough" ? CFG.tough : pick(CFG.foes);
+  foes.push({ kind: kind, path: path, d: 0, x: -99, y: -99, hp: hp, max: hp, hitT: 0, ch: ch });
 }
 function kill(j) {
-  var f = foes[j], add = f.boss ? 20 : f.tough ? 3 : 1;
+  var f = foes[j], add = KIND[f.kind].pay, p = at(f.x, f.y);
   foes.splice(j, 1);
   combo = comboT > 0 ? combo + 1 : 1; comboT = 1.5; best = Math.max(best, combo);
   var coin = add + Math.floor(combo / 4);
   gold += coin; score += add;
-  burst(f.x, 0.3, f.z, CFG.spark, f.boss ? 30 : 10); pop("+" + coin + "💰", f.x, 0.6, f.z); chime(combo);
-  if (f.boss) { quake(unit() * 1.2, 0.5); stopT = 0.15; pop("ボスを たおした！", 0, 1.4, f.z, "#ffe27a"); }
+  burst(p.x, p.y, 0, CFG.spark, f.kind === "boss" ? 30 : 10); pop("+" + coin + "💰", p.x, p.y, 0); chime(combo);
+  if (f.kind === "boss") { quake(unit() * 1.2, 0.5); stopT = 0.15; pop("ボスを たおした！", 0, 1.4, 0, "#ffe27a"); }
+}
+function hit(f, dmg, splash) {   // 当てる。Lv3 の塔は まわりの敵にも 1 つ
+  var j;
+  f.hp -= dmg; f.hitT = 0.12;
+  if (splash) for (j = 0; j < foes.length; j++) if (foes[j] !== f && Math.hypot(foes[j].x - f.x, foes[j].y - f.y) < lay().s * 0.12) { foes[j].hp -= 1; foes[j].hitT = 0.12; }
+  for (j = foes.length - 1; j >= 0; j--) if (foes[j].hp <= 0) kill(j);
+}
+function build(i) {   // 空き地に建てる・建っていれば 強くする
+  if (towers[i] >= 3) { say("この塔は もう いちばん強い"); sfx("tap"); return; }
+  var c = costOf(i), q = padXY(i), p = at(q.x, q.y);
+  if (gold < c) { say("💰 が たりない（" + c + " いる）"); tone(160, 0.1, "square", 0.12); return; }
+  gold -= c; towers[i]++; cool[i] = 0.2;
+  gotIt(p.x, p.y, 0, towers[i] === 1 ? "建てた！" : "Lv" + towers[i] + "！"); quake(unit() * 0.2, 0.1);
 }
 var game = {
-  start: function () { foes = []; bolts = []; towers = [0, 0, 0]; cool = [0, 0, 0]; gold = CFG.startGold; lives = CFG.lives; wave = 0; combo = 0; best = 0; comboT = 0; bossOn = false; msgT = 0; planWave(); },
-  press: function (i) {
-    if (towers[i] >= 3) { say("この塔は もう いちばん強い"); sfx("tap"); return; }
-    var c = costOf(i);
-    if (gold < c) { say("💰 が たりない（" + c + " いる）"); tone(160, 0.1, "square", 0.12); return; }
-    gold -= c; towers[i]++; cool[i] = 0.2;
-    gotIt(LX[i], 0.4, 1.1, towers[i] === 1 ? "建てた！" : "Lv" + towers[i] + "！"); quake(unit() * 0.2, 0.1);
+  start: function () { foes = []; bolts = []; towers = [0, 0, 0, 0, 0, 0]; cool = [0, 0, 0, 0, 0, 0]; gold = CFG.startGold; lives = CFG.lives; wave = 0; combo = 0; best = 0; comboT = 0; bossOn = false; fired = 0; msgT = 0; planWave(); },
+  touch: function (px, py, down) {   // さわった所に いちばん近い 空き地（塔）
+    if (!down) return;
+    var L = lay(), k = -1, near = L.s * 0.13, i, p, d;
+    for (i = 0; i < PADS.length; i++) { p = pt(L, PADS[i]); d = Math.hypot(px - p.x, py - p.y); if (d < near) { near = d; k = i; } }
+    if (k >= 0) build(k); else sfx("tap");
   },
+  tap: function (i) { var a = i * 2; build(towers[a + 1] < towers[a] ? a + 1 : a); },   // キーの 1 2 3（← スペース →）: その組の 2 つの空き地の 弱いほう
   update: function (dt) {
-    var i, j;
-    dist += CFG.scroll * dt; gold += CFG.income * dt; msgT -= dt; comboT -= dt;
+    var L = lay(), i, j, f, b, p, c, r, t;
+    gold += CFG.income * dt; msgT -= dt; comboT -= dt;
     if (comboT <= 0) combo = 0;
-    if (CFG.boss && !bossOn && timeLeft < CFG.seconds * 0.3) { bossOn = true; addFoe(rnd(3), true); say("⚠ ボスが来る！"); tone(110, 0.6, "sawtooth", 0.2, 80); }
+    if (CFG.boss && !bossOn && timeLeft < CFG.seconds * 0.4) { bossOn = true; addFoe("boss", 0); say("⚠ ボスが来る！", 2); tone(110, 0.6, "sawtooth", 0.2, 80); }
     if (restT > 0) restT -= dt;
-    else if (left > 0) {
-      spawnT -= dt;
-      if (spawnT <= 0) { spawnT = CFG.spawnEvery; var ls = []; for (j = 0; j < 3; j++) if (next[j]) ls.push(j); addFoe(pick(ls), false); left--; }
-    } else if (!foes.some(function (f) { return !f.boss; })) planWave();
-    for (i = 0; i < 3; i++) {   // 塔は 自分の道の いちばん近い敵をうつ
+    else if (queue.length) { spawnT -= dt; if (spawnT <= 0) { spawnT = CFG.spawnEvery; c = queue.shift(); addFoe(c.kind, c.path); } }
+    else if (!foes.some(function (e) { return e.kind !== "boss"; })) planWave();
+    for (i = foes.length - 1; i >= 0; i--) {   // 道を進む。城に着いたら ❤ が減る
+      f = foes[i]; f.hitT -= dt;
+      f.d += CFG.speed * L.s * (1 + wave * 0.05) * KIND[f.kind].sp * dt;
+      p = along(L, PATHS[f.path], f.d); f.x = p.x; f.y = p.y;
+      if (p.end) {
+        foes.splice(i, 1); lives -= f.kind === "boss" ? 3 : 1; combo = 0; p = at(f.x, f.y); ouch(p.x, p.y, 0);
+        if (lives <= 0) { finish(false, "（波 " + wave + " まで）"); return; }
+      }
+    }
+    for (i = 0; i < PADS.length; i++) {   // 塔は 輪の中で いちばん先へ進んだ敵をうつ
       if (!towers[i]) continue;
       cool[i] -= dt;
       if (cool[i] > 0) continue;
-      var t = -1;
-      for (j = 0; j < foes.length; j++) if (foes[j].lane === i && foes[j].z < FAR - 1 && (t < 0 || foes[j].z < foes[t].z)) t = j;
-      if (t < 0) continue;
-      cool[i] = CFG.fireEvery / (1 + 0.6 * (towers[i] - 1));
-      bolts.push({ lane: i, z: 1.2, dmg: towers[i] }); tone(600 + towers[i] * 120, 0.05, "square", 0.08);
+      c = pt(L, PADS[i]); r = reach(i); t = null;
+      for (j = 0; j < foes.length; j++) { f = foes[j]; if (Math.hypot(f.x - c.x, f.y - c.y) <= r && (!t || f.d > t.d)) t = f; }
+      if (!t) continue;
+      cool[i] = CFG.fireEvery / (1 + 0.5 * (towers[i] - 1));
+      bolts.push({ x: c.x, y: c.y, to: t, dmg: towers[i], splash: towers[i] >= 3 }); fired++; tone(600 + towers[i] * 120, 0.05, "square", 0.08);
     }
-    for (i = bolts.length - 1; i >= 0; i--) {
-      var b = bolts[i], hit = -1;
-      b.z += CFG.shotSpeed * dt;
-      for (j = 0; j < foes.length; j++) if (foes[j].lane === b.lane && foes[j].z <= b.z && (hit < 0 || foes[j].z < foes[hit].z)) hit = j;
-      if (hit >= 0) { var f = foes[hit]; bolts.splice(i, 1); f.hp -= b.dmg; f.hitT = 0.12; if (f.hp <= 0) kill(hit); }
-      else if (b.z > FAR) bolts.splice(i, 1);
-    }
-    for (i = foes.length - 1; i >= 0; i--) {
-      var e = foes[i];
-      e.hitT -= dt; e.z -= CFG.speed * (1 + wave * 0.06) * (e.boss ? 0.5 : 1) * dt;
-      if (e.boss) { e.moveT -= dt; if (e.moveT <= 0) { e.moveT = 2.5; e.lane = (e.lane + 1 + rnd(2)) % 3; } }   // ボスは道を動く
-      e.x += (LX[e.lane] - e.x) * Math.min(1, dt * 5);
-      if (e.z < HZ) {
-        foes.splice(i, 1); lives -= e.boss ? 3 : 1; combo = 0; ouch(e.x, 0.3, HZ);
-        if (lives <= 0) { finish(false, "（波 " + wave + " まで）"); return; }
-      }
+    for (i = bolts.length - 1; i >= 0; i--) {   // 弾は ねらった敵を 追う（先に たおれたら 消える）
+      b = bolts[i];
+      if (foes.indexOf(b.to) < 0) { bolts.splice(i, 1); continue; }
+      var dx = b.to.x - b.x, dy = b.to.y - b.y, n = Math.hypot(dx, dy), v = CFG.shotSpeed * L.s * dt;
+      if (n <= v) { bolts.splice(i, 1); hit(b.to, b.dmg, b.splash); }
+      else { b.x += dx / n * v; b.y += dy / n * v; }
     }
   },
   timeUp: function () { finish(true, "（波 " + wave + "・のこり ❤ " + lives + "）"); },
   draw: function () {
-    drawWorld(dist / 0.8);
-    var u = unit(), items = [], i;
-    if (restT > 0) for (i = 0; i < 3; i++) if (next[i]) items.push({ ch: "⚠️", x: LX[i], y: 0.3 + Math.abs(Math.sin(T * 6)) * 0.15, z: 7, size: 120 });
-    for (i = 0; i < 3; i++) {
-      if (towers[i]) items.push({ ch: CFG.tower, x: LX[i], y: 0, z: 1.1, size: 80 + towers[i] * 25 });
-      else ring(LX[i], 1.1, gold >= costOf(i) ? "rgba(94,209,122,0.5)" : "rgba(255,255,255,0.2)", 0.4);   // 建てられる所は 緑に光る
+    drawWorld(T);
+    var L = lay(), u = unit(), i, j, k, p, f, s, path;
+    g.lineCap = "round"; g.lineJoin = "round";
+    for (j = 0; j < 2; j++) for (i = PATHS.length - 1; i >= 0; i--) {   // 道（ふちの色 → 土の色）。右の入口は 波 3 から
+      if (i && wave < 3) continue;
+      path = PATHS[i]; g.strokeStyle = j ? CFG.road : CFG.line; g.lineWidth = L.s * (j ? 0.09 : 0.12);
+      g.beginPath(); for (k = 0; k < path.length; k++) { p = pt(L, path[k]); if (k) g.lineTo(p.x, p.y); else g.moveTo(p.x, p.y); } g.stroke();
     }
-    foes.forEach(function (f) { items.push({ ch: f.ch, x: f.x, y: f.hitT > 0 ? 0.08 : 0, z: f.z, size: f.boss ? 220 : f.tough ? 115 : 85 }); });
-    bolts.forEach(function (b) { items.push({ ch: CFG.shot, x: LX[b.lane], y: 0.35, z: b.z, size: 40 }); });
-    drawAll(items);
-    foes.forEach(function (f) {   // けずれた敵は のこりの力を棒で
-      if (f.hp >= f.max) return;
-      var p = proj(f.x, 0, f.z), s = (f.boss ? 220 : 90) * p.k * u / 20;
-      if (s > 8) bar(p.x - s / 2, p.y - s * 1.15, s, Math.max(3, s * 0.07), f.hp / f.max, "#ff6b5e");
-    });
-    for (i = 0; i < 3; i++) {   // 塔の Lv と、次に いる 💰
-      var q = proj(LX[i], 0, 1.1), lab = towers[i] >= 3 ? "MAX" : (towers[i] ? "Lv" + towers[i] + "→" : "＋") + costOf(i) + "💰";
-      text(lab, q.x, q.y + u * 0.9, u * 0.7, towers[i] >= 3 || gold >= costOf(i) ? "#ffffff" : "#bbbbbb");
+    g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#000";
+    g.font = (L.s * 0.1) + "px system-ui, sans-serif";
+    if (restT > 0 && Math.floor(T * 4) % 2) for (i = 0; i < PATHS.length; i++) if (queue.some(function (q) { return q.path === i; })) { p = pt(L, PATHS[i][1]); g.fillText("⚠️", p.x, p.y); }   // 次の波の 入口
+    p = pt(L, PATHS[0][PATHS[0].length - 1]); g.font = (L.s * 0.16) + "px system-ui, sans-serif"; g.fillText(CFG.hero, p.x, p.y);
+    for (i = 0; i < PADS.length; i++) {   // 空き地と塔。塔は 届く輪も
+      p = pt(L, PADS[i]);
+      if (towers[i]) {
+        g.strokeStyle = "rgba(255,255,255,0.35)"; g.lineWidth = 2; g.beginPath(); g.arc(p.x, p.y, reach(i), 0, 6.3); g.stroke();
+        g.fillStyle = "#000"; g.font = (L.s * (0.08 + towers[i] * 0.025)) + "px system-ui, sans-serif"; g.fillText(CFG.tower, p.x, p.y);
+      } else {
+        g.fillStyle = gold >= costOf(i) ? "rgba(94,209,122,0.6)" : "rgba(255,255,255,0.25)"; g.beginPath(); g.arc(p.x, p.y, L.s * 0.06, 0, 6.3); g.fill();
+      }
+      text(towers[i] >= 3 ? "MAX" : (towers[i] ? "Lv" + towers[i] + "→" : "＋") + costOf(i) + "💰", p.x, p.y + L.s * 0.09, u * 0.6, towers[i] >= 3 || gold >= costOf(i) ? "#ffffff" : "#bbbbbb");
     }
+    for (i = 0; i < foes.length; i++) {   // 敵（足もとに影。けずれたら のこりの力を棒で）
+      f = foes[i]; s = L.s * KIND[f.kind].size;
+      g.fillStyle = "rgba(0,0,0,0.25)"; g.beginPath(); g.ellipse(f.x, f.y + s * 0.4, s * 0.4, s * 0.14, 0, 0, 6.3); g.fill();
+      g.fillStyle = "#000"; g.font = s + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(f.ch, f.x, f.y - (f.hitT > 0 ? s * 0.1 : 0));
+      if (f.hp < f.max) bar(f.x - s / 2, f.y - s * 0.75, s, Math.max(3, s * 0.08), f.hp / f.max, "#ff6b5e");
+    }
+    g.fillStyle = "#000"; g.font = (L.s * 0.05) + "px system-ui, sans-serif";
+    for (i = 0; i < bolts.length; i++) g.fillText(CFG.shot, bolts[i].x, bolts[i].y);
     if (state === "play") {
       text(hearts(lives), 12, 24 + u * 1.6, u, "#ff8a8a", "left");
-      text("💰 " + Math.floor(gold), W - 12, 24 + u * 3.4, u, "#ffe27a", "right");
-      text("波 " + wave, W / 2, 24 + u * 1.6, u * 0.8, "#fff");
-      if (msgT > 0) text(msg, W / 2, H * 0.24, fitSize(msg, u), "#ffe27a");
+      text("波 " + wave + "　💰 " + Math.floor(gold), W / 2, 24 + u * 1.6, u * 0.85, "#ffe27a");
+      if (msgT > 0) text(msg, W / 2, L.y0 + L.h * 0.47, fitSize(msg, u), "#ffe27a");
       showCombo(combo);
     }
   }
@@ -2709,7 +2758,8 @@ var game = {
     timing: { speed: 6, every: 1, window: 1.1, need: 50, scroll: 3, fever: 10, double: 0.2 },
     duel: { myHp: 24, foeHp: 8, foeUp: 3, foeMin: 1, foeMax: 4, need: 3, button: "#3b4a8a", strongRate: 0.3, critZone: 0.22, needleSpeed: 2.6, bossHp: 8, spark: "#ffe27a" },
     memory: { lives: 3, startLen: 2, showSec: 0.6, need: 5, glow: "#fff3a0", stepSec: 3, twist: 3 },
-    build: { speed: 1.5, foeHp: 3, hpUp: 1, cost: 5, startGold: 6, income: 1.2, fireEvery: 0.8, shotSpeed: 9, lives: 5, bossHp: 40, restSec: 2.2, spawnEvery: 1.1, scroll: 0.2, spark: "#ffe27a" },
+    // #186: speed・shotSpeed は 1 秒に進む長さ、range は 塔の届く輪の半径（どれも 地図の幅に対する割合）
+    build: { speed: 0.2, foeHp: 3, hpUp: 1, cost: 5, startGold: 10, income: 1.2, fireEvery: 0.7, shotSpeed: 2.5, range: 0.3, lives: 5, bossHp: 40, restSec: 2.5, spawnEvery: 1, spark: "#ffe27a" },
     explore: { lives: 3, need: 3, walkSec: 0.7, trapUp: 0.02, spark: "#ffe27a" },
     stealth: { lives: 3, goal: 40, calm: 3.2, warnSec: 1.1, watchSec: 1.6, speed: 1.2, spawnEvery: 3.5, battery: 5 },
     stack: { rows: 6, dropSec: 3.5, badRate: 0.08, wildRate: 0.06, need: 40, spark: "#ffe27a" },
@@ -2743,7 +2793,7 @@ var game = {
     timing: "輪に重なったら その列をタップ　まん中ほど 高い点",
     duel: "下の 3 つから選ぶ　針が 黄色の帯で うつと 会心",
     memory: "光った順をおぼえて 同じ順にタップ　ときどき ぎゃく順",
-    build: "道をタップで 塔を建てる　もう一度で 強くする",
+    build: "○ をタップで 塔を建てる　もう一度で 強くする",
     explore: "進む道を タップ　手がかりを 読もう",
     stealth: "まん中で 進む　左右で 明かり",
     stack: "落とす列を タップ　3 つ並べて 消す",
@@ -2781,9 +2831,9 @@ var game = {
     "シューティング": { kind: "shoot", title: "スター ディフェンダー", how: ["👾 を全部うちおとせ"], scoreLabel: "💥", winText: "地球を守った！", loseText: "突破された…", seconds: 30,
       sky: ["#020617", "#1e1b4b"], ground: "#0b1026", road: "#111a3a", line: "#38bdf8", side: "✨", scene: "space",bpm: 170, bgm: [440, 0, 440, 523, 0, 440, 392, 0, 349, 0, 349, 440, 0, 392, 330, 0],
       hero: "🚀", foes: ["👾", "☄️"], tough: ["🛸"], boss: "🐙", power: "🔋", shot: "🔹" },
-    "タワーディフェンス": { kind: "build", title: "お城をまもれ", how: ["光る道を タップして 塔を建てよう", "⚠ の道から 敵の波が来る"], scoreLabel: "🏆", winText: "守りきった！", loseText: "お城が落ちた…", seconds: 50,
-      sky: ["#fbbf24", "#fde68a"], ground: "#65a30d", road: "#a8a29e", line: "#57534e", side: "🚩", scene: "castle",bpm: 110, bgm: [262, 0, 330, 0, 392, 0, 330, 0, 294, 0, 349, 0, 440, 0, 349, 0],
-      hero: "🏰", tower: "🗼", foes: ["🧟", "🐗"], tough: "👹", boss: "🐉", shot: "⚫" },
+    "タワーディフェンス": { kind: "build", title: "お城をまもれ", how: ["道のわきの ○ を タップして 塔を建てよう", "敵は 曲がった道を 城へ進む・速い 🐗 と かたい 👹 に 注意"], scoreLabel: "🏆", winText: "守りきった！", loseText: "お城が落ちた…", seconds: 60,
+      sky: ["#4d7c0f", "#bef264"], ground: "#65a30d", road: "#d6b98c", line: "#7c5a35", side: "🌳", scene: "map",bpm: 110, bgm: [262, 0, 330, 0, 392, 0, 330, 0, 294, 0, 349, 0, 440, 0, 349, 0],
+      hero: "🏰", tower: "🗼", foes: ["🧟", "💀"], fast: "🐗", tough: "👹", boss: "🐉", shot: "⚫" },
     "音楽・リズム": { kind: "timing", title: "ビート ロード", how: ["音に合わせて タップ！"], scoreLabel: "🎵", winText: "フルコンボ級！", loseText: "もう一曲…", seconds: 30,
       sky: ["#4c1d95", "#f472b6"], ground: "#1e1b4b", road: "#312e81", line: "#f0abfc", side: "🔊", scene: "stage",bpm: 120, bgm: [392, 0, 494, 0, 587, 0, 494, 0, 440, 0, 523, 0, 659, 0, 523, 0],
       hero: "🎧", notes: ["🎵", "🎶", "🥁"], ring: "#f0abfc", need: 60 },
