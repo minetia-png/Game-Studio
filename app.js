@@ -79,6 +79,8 @@
   let quizState = Q.normState(null);    // kv "quiz"（むずかしさ・最近出した問題・点の履歴）
   let shelf = [];                       // kv "shelf"（広場の棚に置いた作品の番号。#157）
   let shareStats = {};                  // kv "shareStats"（送った作品の 👍 と受け取られた数。#157）
+  const M = window.CL_META || null;     // あそびの記録（#185）。読み込めていなければ、記録なしで遊ぶ
+  let meta = M ? M.normMeta(null) : null;   // kv "meta"（Lv・🔥 続けた日・今日のお題・図鑑・ゲームごとの自己ベスト）
 
   const byN = (n) => (n === 0 ? BASE_VERSION : versions.find((v) => v.n === n));
   const current = () => byN(currentN) || BASE_VERSION;
@@ -103,6 +105,7 @@
     quizState = Q.normState(await kvGet("quiz"));
     shelf = C.normShelf(await kvGet("shelf"));
     shareStats = C.normStats(await kvGet("shareStats"));
+    if (M) meta = M.normMeta(await kvGet("meta"));
   }
 
   // ---- 画面の切り替え（quiz はタブのボタンを持たず、ロックの欄から入る） ----
@@ -179,7 +182,30 @@
       $("stageWarn").textContent = "ゲームの中でエラー: " + e.data.clGameError.slice(0, 300);
       $("stageWarn").hidden = false;
     }
+    if (shownTab === "play" && M) metaFromGame(e.data);
   });
+  // あそびの記録（#185）: ゲームの始めに clMetaWanted（ゲームの名前）が来たら、いまの様子を返す。
+  // 1 回遊び終わると clMetaPlay（名前・点・勝ったか）が来るので、記録を足して保存し、その回にもらった物と文を返す。
+  // 数えるのはこのページで、ゲームの中からは記録を書き換えられない（来るのは 1 回の結果だけ。2 秒より短い間に続けて来たら数えない）。
+  // 記録はこの端末の IndexedDB だけに置き、外へは送らない。どの作品からも受ける（AI が作った作品も、同じ知らせを送れば記録に入る）
+  let metaLastAt = 0;
+  function metaReply(msg) { try { $("stage").contentWindow.postMessage(msg, "*"); } catch (err) { /* 枠が閉じた */ } }
+  function metaFromGame(d) {
+    const today = M.dayKey(new Date());
+    if (typeof d.clMetaWanted === "string") {
+      const sum = M.summary(meta, d.clMetaWanted, today);
+      metaReply({ clMeta: sum, clMetaLines: M.sumLines(sum) });
+    }
+    if (d.clMetaPlay && typeof d.clMetaPlay === "object") {
+      const now = Date.now();
+      if (now - metaLastAt < 2000) return;
+      metaLastAt = now;
+      const r = M.addPlay(meta, d.clMetaPlay, today);
+      meta = r.meta;
+      kvPut("meta", meta).catch(() => {});   // 保存できなくても、開いている間は残る
+      metaReply({ clMeta: r.sum, clMetaLines: M.sumLines(r.sum), clMetaGot: r.got, clMetaGotLines: M.gotLines(r.got, 5) });
+    }
+  }
   // 「🤖 AI に作ってもらう」（#72）: 土台のゲーム（作品 0）の始めの画面にだけ、ランダムな 3 つのジャンルを送って出させる。
   // 押されたら、送ったジャンルのどれかで、遊んでいるのが作品 0 のときだけ、つくる で「新しく作る」として AI に頼む。
   // AI が作った作品からの知らせは受けない（作品の中の script が勝手に送って予算を使わないように）。
@@ -1775,7 +1801,7 @@
     $("settingsMsg").textContent = "✅ キーを消しました";
   });
   $("resetAll").addEventListener("click", async () => {
-    if (!confirm("API キーと作ったゲームを、全部消しますか？元に戻せません。")) return;
+    if (!confirm("API キーと作ったゲームと あそびの記録（Lv・図鑑・自己ベスト）を、全部消しますか？元に戻せません。")) return;
     try {
       await clearAll();
       // 使った金額の概算は、初期化しても消さない（消すと上限が効かなくなる。Issue #45）
@@ -1787,6 +1813,7 @@
       quizState = Q.normState(null);
       shelf = [];
       shareStats = {};
+      if (M) meta = M.normMeta(null);   // あそびの記録も消える（#185）
       plazaClose();   // 広場にいたら出る（棚が空になるため。#157）
       fillSettings();
       $("settingsMsg").textContent = "✅ はじめの状態に戻しました";

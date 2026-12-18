@@ -53,6 +53,26 @@
   var st, px, py, vy, t, flushT, lastTap = -1e9, endAt = 0, passed = 0, stepT = 0;
   var jumpWant = -1e9;   // 跳びたいと押した時刻（着地の少し前に押しても、着地したら跳ぶ。#71 の返事）
   var ripples = [];      // 押した所に出す丸（押したのが届いたかが目で分かる。#71 の返事）
+  // 🪙 コイン（#185）: 障害物の上に 3 つの弧（跳ぶと取れる）と、間の地面に少し。並びは毎回少し変わり、弧の 1 つは ⭐（5 まい分）。
+  // 続けて取るとコンボで音が上がる。点 ＝ コイン × 10 ＋ こえた障害物 × 5 ＋ ゴール 50
+  var coins = [], got = 0, combo = 0, comboT = 0, pops = [], score = 0;
+  var metaSum = [], metaGot = [];   // あそびの記録（#185）。親（ゲーム工房）が数えて返す文。親が無ければ空のまま
+  function makeCoins() {
+    coins = [];
+    var star = Math.floor(Math.random() * OBST.length);
+    for (var i = 0; i < OBST.length; i++) {
+      var x = OBST[i].x + (Math.random() * 30 - 15);
+      coins.push({ x: x - 42, h: 55, v: 1 }, { x: x, h: 86, v: i === star ? 5 : 1 }, { x: x + 42, h: 55, v: 1 });
+      var nx = i + 1 < OBST.length ? OBST[i + 1].x : GOAL - 60;
+      if (Math.random() < 0.6) { var mx = (OBST[i].x + nx) / 2; coins.push({ x: mx - 22, h: 0, v: 1 }, { x: mx + 22, h: 0, v: 1 }); }
+    }
+  }
+  function metaPost(m) { try { if (window.parent && window.parent !== window) window.parent.postMessage(m, "*"); } catch (err) { /* 親が無ければそのまま */ } }
+  function gameOver(win) {
+    score = got * 10 + passed * 5 + (win ? 50 : 0);
+    metaGot = [];
+    metaPost({ clMetaPlay: { game: "うんこラン", score: score, win: win } });
+  }
 
   // ---- 音（Web Audio でその場で作る。音のファイルは使わない。#38 の返事「音を豪華に」） ----
   // スマホは、タップを離したとき（pointerup・touchend）でないと音を出せないので、そこで鳴らし始める。
@@ -184,6 +204,17 @@
     tone("triangle", hz(48), 0, at, 1.2, 0.2, 0.02);
     for (var i = 0; i < 6; i++) noise("highpass", 6000, 0, 0.5, at + i * 0.09, 0.08, 0.06);
   }
+  function sfxCoin(n) {   // コンボが続くほど高い音（#185）
+    if (!ready()) return;
+    var t0 = AC.currentTime, m = 83 + Math.min(n, 12);
+    tone("square", hz(m), 0, t0, 0.06, 0.09);
+    tone("square", hz(m + 7), 0, t0 + 0.05, 0.12, 0.09);
+  }
+  function sfxPrize(rare) {   // 🎁 ごほうびの箱が開く（レア以上は高く長く。#185）
+    if (!ready()) return;
+    var t0 = AC.currentTime + 0.7;
+    [79, 83, 86, 91].slice(0, rare ? 4 : 2).forEach(function (m, i) { tone("square", hz(m), 0, t0 + i * 0.1, 0.14, 0.1); });
+  }
 
   // BGM: 4 小節 32 歩を繰り返す（メロディ・ベース・バスドラム・ハイハット）。0 は休み。
   var MEL = [72, 0, 76, 79, 81, 79, 76, 0, 74, 0, 77, 81, 84, 81, 77, 0, 76, 0, 79, 84, 86, 84, 79, 76, 74, 76, 77, 79, 76, 74, 72, 0];
@@ -251,6 +282,15 @@
     try { unlock(); } catch (err) { /* 音なしで始める */ }
     if (st === "title") go();
   });
+  window.addEventListener("message", function (e) {   // あそびの記録（#185）: 始めの画面の 3 行と、終わったときにもらった物の文
+    if (e.source !== window.parent || !e.data || !Array.isArray(e.data.clMetaLines)) return;
+    metaSum = e.data.clMetaLines.slice(0, 3).map(String);
+    if (!Array.isArray(e.data.clMetaGotLines)) return;
+    metaGot = e.data.clMetaGotLines.slice(0, 5).map(String);
+    var p = e.data.clMetaGot && e.data.clMetaGot.prize;
+    try { sfxPrize(!!(p && p.rarity)); } catch (err) { /* 音なしで続ける */ }
+  });
+  metaPost({ clMetaWanted: "うんこラン" });
   window.addEventListener("message", function (e) {
     if (e.source !== window.parent || !e.data || !Array.isArray(e.data.clAiMenu)) return;
     var row = document.getElementById("aiRow");
@@ -272,7 +312,7 @@
   // 受け口ができたので、親にジャンルを頼む（親が無い・ゲーム工房でないときは何も来ず、ボタンは「▶ スタート」だけ）
   try { if (window.parent && window.parent !== window) window.parent.postMessage({ clAiMenuWanted: 1 }, "*"); } catch (err) { /* 親が無ければそのまま */ }
 
-  function reset() { st = "title"; px = 0; py = GROUND; vy = 0; t = 0; flushT = 0; passed = 0; stepT = 0; jumpWant = -1e9; showMenu(true); }
+  function reset() { st = "title"; px = 0; py = GROUND; vy = 0; t = 0; flushT = 0; passed = 0; stepT = 0; jumpWant = -1e9; got = 0; combo = 0; comboT = 0; pops = []; score = 0; makeCoins(); showMenu(true); }
   reset();
 
   function go() { reset(); st = "run"; showMenu(false); try { sfxStart(); bgmStart(); } catch (err) { showErr(err); } }
@@ -349,11 +389,20 @@
       stepT += dt;
       if (!air && stepT > 0.22) { stepT = 0; sfxStep(); }
       while (passed < OBST.length && OBST[passed].x + 24 < px) { passed++; sfxPass(); }
-      if (hit()) { st = "crash"; endAt = performance.now(); bgmStop(); sfxCrash(); }
+      comboT -= dt;
+      if (comboT <= 0) combo = 0;
+      for (var c = 0; c < coins.length; c++) {   // 取る物の判定は見た目より少し大きく
+        var cn = coins[c];
+        if (cn.taken || Math.abs(px - cn.x) > 26 || Math.abs((py - 22) - (GROUND - 22 - cn.h)) > 30) continue;
+        cn.taken = true; got += cn.v; combo++; comboT = 1.2;
+        pops.push({ s: cn.v > 1 ? "⭐ +" + cn.v : combo >= 3 ? "+1 ×" + combo : "+1", x: cn.x, y: GROUND - 50 - cn.h, at: performance.now() });
+        sfxCoin(combo + (cn.v > 1 ? 5 : 0));
+      }
+      if (hit()) { st = "crash"; endAt = performance.now(); bgmStop(); sfxCrash(); gameOver(false); }
       else if (px >= GOAL - 40) { st = "flush"; flushT = 0; bgmStop(); sfxFlush(); }
     } else if (st === "flush") {
       flushT += dt;
-      if (flushT > 2.6) { st = "clear"; endAt = performance.now(); sfxFanfare(); }
+      if (flushT > 2.6) { st = "clear"; endAt = performance.now(); sfxFanfare(); gameOver(true); }
     }
   }
 
@@ -432,6 +481,14 @@
       var ox = OBST[i].x - cam;
       if (ox > -40 && ox < W + 40) obstacle(OBST[i], ox);
     }
+    var nowC = performance.now();
+    for (var c = 0; c < coins.length; c++) {   // 🪙 と ⭐（くるくる回って見える）
+      var cn = coins[c], cx2 = cn.x - cam, cy2 = GROUND - 22 - cn.h + Math.sin(nowC / 200 + c) * 3;
+      if (cn.taken || cx2 < -20 || cx2 > W + 20) continue;
+      var sq = Math.abs(Math.cos(nowC / 260 + c * 0.7)) * 0.7 + 0.3;
+      if (cn.v > 1) { g.font = "22px system-ui, sans-serif"; g.textAlign = "center"; g.fillStyle = "#000"; g.fillText("⭐", cx2, cy2 + 8); }
+      else { g.save(); g.translate(cx2, cy2); g.scale(sq, 1); ell(0, 0, 9, 9, "#ffd23f", "#b8860b"); ell(0, 0, 4, 5, "#ffe98a"); g.restore(); }
+    }
 
     if (st === "flush" || st === "clear") {
       var bx = GOAL + 2 - cam, by = GROUND - 52;
@@ -449,19 +506,26 @@
       poop(px - cam, py, st === "crash" ? -0.4 : 0, 1, squish);
     }
 
-    // 文の札（遊ぶ帯の中）
+    for (var q = pops.length - 1; q >= 0; q--) {   // 取ったときに浮かぶ「+1」
+      var age2 = (nowC - pops[q].at) / 700;
+      if (age2 >= 1) { pops.splice(q, 1); continue; }
+      g.globalAlpha = 1 - age2; text(pops[q].s, pops[q].x - cam, pops[q].y - age2 * 30, 16, "#b8860b"); g.globalAlpha = 1;
+    }
+
+    // 文の札（遊ぶ帯の中）。あそびの記録（#185）は、始めは上に、終わりは結果の下に出す
+    var k2;
     if (st === "title") {
-      text("うんこラン", W / 2, 120, 40, "#8b5a2b");
-      text("タップでジャンプ。便器までたどり着こう", W / 2, 160, 18);
-      text("▶ スタート か タップではじめる", W / 2, 200, 20, "#1b6fb3");
+      for (k2 = 0; k2 < metaSum.length; k2++) text(metaSum[k2], W / 2, 60 + k2 * 19, 14, k2 === 2 ? "#c0392b" : "#1b4f72");
+      text("うんこラン", W / 2, 136, 40, "#8b5a2b");
+      text("タップでジャンプ。🪙 を取って便器までたどり着こう", W / 2, 170, 18);
+      text("▶ スタート か タップではじめる", W / 2, 204, 20, "#1b6fb3");
       if (VH > W * 1.1) text("横向きにすると大きく遊べます", W / 2, 236, 15, "#555");
-    } else if (st === "crash") {
-      text("ぶつかった！", W / 2, 130, 34, "#c0392b");
-      text("タップでもう一回", W / 2, 172, 20, "#1b6fb3");
-    } else if (st === "clear") {
-      text("ゴール！", W / 2, 110, 40, "#2e8b57");
-      text(t.toFixed(1) + " 秒で流れた", W / 2, 150, 20);
-      text("タップでもう一回", W / 2, 186, 20, "#1b6fb3");
+    } else if (st === "crash" || st === "clear") {
+      var win = st === "clear";
+      text(win ? "ゴール！" : "ぶつかった！", W / 2, 92, win ? 40 : 34, win ? "#2e8b57" : "#c0392b");
+      text((win ? t.toFixed(1) + " 秒で流れた　" : "") + "🪙 " + got + " まい　点 " + score, W / 2, 126, 19);
+      for (k2 = 0; k2 < metaGot.length; k2++) text(metaGot[k2], W / 2, 152 + k2 * 20, 14, k2 === 0 ? "#b8860b" : "#333");
+      text("タップでもう一回", W / 2, 262, 20, "#1b6fb3");
     }
 
     // 上の帯（進み具合・秒・音のボタン）は、画面のいちばん上に出す
@@ -470,7 +534,7 @@
     g.fillStyle = "rgba(255,255,255,0.7)"; g.fillRect(12, 12, W - 24, 8);
     g.fillStyle = "#8b5a2b"; g.fillRect(12, 12, (W - 24) * p, 8);
     g.font = "bold 16px system-ui, sans-serif"; g.textAlign = "left"; g.fillStyle = "#333";
-    g.fillText(t.toFixed(1) + " 秒", 14, 42);
+    g.fillText(t.toFixed(1) + " 秒　🪙 " + got + (combo >= 3 && st === "run" ? "　" + combo + " コンボ" : ""), 14, 42);
     // 右上の音のボタン（押すと消す・戻す）
     ell(W - 30, 34, 18, 18, "rgba(255,255,255,0.8)", "#8a9aa8");
     g.font = "18px system-ui, sans-serif"; g.textAlign = "center";

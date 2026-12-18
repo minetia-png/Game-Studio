@@ -479,11 +479,25 @@ function bgm() {   // CFG.bgm の音（Hz。0 は休み）を CFG.bpm の速さ�
 }
 
 // 進み方: title（始めの画面）→ play → end。タップは「左・まん中・右」の 3 つの列で受ける
-function begin() { state = "play"; score = 0; timeLeft = CFG.seconds; T = 0; dist = 0; lane = 1; beat = 0; fx = []; pops = []; stopT = 0; game.start(); sfx("tap"); }
+function begin() { state = "play"; score = 0; timeLeft = CFG.seconds; T = 0; dist = 0; lane = 1; beat = 0; fx = []; pops = []; stopT = 0; metaGot = []; game.start(); sfx("tap"); }
 function finish(win, msg) {
   if (state !== "play") return;
   state = "end"; won = win; endMsg = msg || ""; endAt = Date.now(); sfx(win ? "win" : "lose");
+  metaPost({ clMetaPlay: { game: CFG.title, score: score, win: !!win } });
 }
+// あそびの記録（#185）: 親が Lv・🔥・お題・🎁 を数えて返す文を、始めと終わりの画面に出す
+var metaSum = [], metaGot = [];
+function metaPost(m) { try { if (window.parent && window.parent !== window) window.parent.postMessage(m, "*"); } catch (e) {} }
+window.addEventListener("message", function (e) {
+  var d = e.data, p;
+  if (e.source !== window.parent || !d || !Array.isArray(d.clMetaLines)) return;
+  metaSum = d.clMetaLines.slice(0, 3).map(String);
+  if (!Array.isArray(d.clMetaGotLines)) return;
+  metaGot = d.clMetaGotLines.slice(0, 5).map(String);
+  p = d.clMetaGot && d.clMetaGot.prize;
+  tone(988, 0.15, "square", 0.15, 0, 0.8); if (p && p.rarity) tone(1568, 0.3, "square", 0.15, 0, 0.95);
+});
+metaPost({ clMetaWanted: CFG.title });
 function press(i) {
   if (state === "title") { begin(); return; }
   if (state === "end") { if (Date.now() - endAt > 700) begin(); return; }
@@ -538,11 +552,13 @@ function hud() {
       g.fillText(icon, W / 2, H * 0.13);
       text(CFG.title, W / 2, H * 0.26, fitSize(CFG.title, u * 2.2), "#ffe27a");
       for (i = 0; i < CFG.how.length; i++) text(CFG.how[i], W / 2, H * 0.42 + i * u * 1.7, fitSize(CFG.how[i], u), "#fff");
+      for (i = 0; i < metaSum.length; i++) text(metaSum[i], W / 2, H * 0.64 + i * u * 1.1, fitSize(metaSum[i], u * 0.8), i > 1 ? "#ffb35c" : "#d8f3ff");
       text("タップでスタート", W / 2, H * 0.8, u * 1.2, "#9be7ff");
     } else {
       var head = won ? CFG.winText : CFG.loseText, line = CFG.scoreLabel + " " + score + (endMsg ? " " + endMsg : "");
       text(head, W / 2, H * 0.3, fitSize(head, u * 2), won ? "#ffe27a" : "#ff9a8a");
       text(line, W / 2, H * 0.48, fitSize(line, u * 1.3), "#fff");
+      for (i = 0; i < Math.min(metaGot.length, H < 450 ? 4 : 5); i++) text(metaGot[i], W / 2, H * 0.56 + i * u * 1.15, fitSize(metaGot[i], u * 0.85), i ? "#fff" : "#ffe27a");
       text("タップでもう一度", W / 2, H * 0.8, u * 1.2, "#9be7ff");
     }
   }
