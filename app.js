@@ -371,7 +371,7 @@
   // 続きの 1 回ごとに、予算を超えないかを見てから送る。
   async function askGame(user, onStep, search) {
     let text = "";
-    const system = C.gameSystem(funText);   // fun.md（面白さの基準）が読めていれば、作り方をそれに替える（#104 の返事）
+    const system = C.SYSTEM;   // 面白さの作り方は足さない（#180 の返事）
     for (let i = 0; ; i++) {
       const opt = i === 0 ? { system } : { system, messages: C.continueMessages(user, text) };
       if (i > 0) {
@@ -401,7 +401,7 @@
     } catch (e) {
       if (!e || !e.noHtml) throw e;
       const again = user + C.NO_HTML_PROMPT;
-      const system = C.gameSystem(funText);
+      const system = C.SYSTEM;
       if (C.budgetInfo(spend, settings.budget, C.maxCostOf(settings.model, again, system)).wouldOver) { fillBudget(); throw e; }
       if (onRetry) onRetry();
       return C.splitReply(await askGame(again, onStep, false));
@@ -481,7 +481,7 @@
     // 全部書いてもらったもの: エラーを添えて、AI に 1 回だけ直してもらう（予算を超えうるなら直さない）
     const errNote = "\n（🧪 試運転でエラー: " + t.errors[0] + "）";
     const fixText = C.userMessage("change", reply.html, C.fixInstruction(t.errors));
-    const system = C.gameSystem(funText);
+    const system = C.SYSTEM;
     if (C.budgetInfo(spend, settings.budget, C.maxCostOf(settings.model, fixText, system)).wouldOver) return { ...reply, note: reply.note + errNote };
     $("mkTitle").textContent = "🔧 試運転で見つかったエラーを AI が直しています";
     try {
@@ -493,14 +493,6 @@
       return { ...reply, note: reply.note + errNote };   // 直す頼みが失敗しても、作れたゲームは捨てない
     }
   }
-
-  // 面白さの基準（fun.md。#104 の返事）: 同じ住所の fun.md を読んでおく（Service Worker が取り置くので、通信なしでも読める）。
-  // 読めなければ null のまま（前書きは core.js に書いた作り方を使う）
-  let funText = null;
-  fetch("fun.md", { credentials: "omit" })
-    .then((res) => (res.ok ? res.text() : null))
-    .then((t) => { funText = C.normFun(t); })
-    .catch(() => { /* 読めなければ core.js の作り方 */ });
 
   async function callAi(user, opt) {
     const r = C.buildRequest(settings, user, opt);
@@ -661,7 +653,7 @@
     // 予算（Issue #45）: 使い切ったら送らない。この 1 回でかかりうるいちばん多い額が残りを超えるときも送らない
     const userText = sample ? C.sampleMessage(genre, sample) : C.userMessage(mode, current().html, instruction);
     const search = C.searchOn(settings);   // 作る前に人気のゲームを調べる（#104 の返事）。調べる分の費用も見積もりに足す
-    const maxCost = (sample ? C.maxCostOf(settings.model, userText, C.sampleSystem(funText), C.SAMPLE_MAX_TOKENS) : C.maxCostOf(settings.model, userText, C.gameSystem(funText))) +
+    const maxCost = (sample ? C.maxCostOf(settings.model, userText, C.SYSTEM_SAMPLE, C.SAMPLE_MAX_TOKENS) : C.maxCostOf(settings.model, userText, C.SYSTEM)) +
       (search ? C.searchMaxCost(settings.model) : 0);
     const bud = C.budgetInfo(spend, settings.budget, maxCost);
     if (bud.over || bud.wouldOver) {
@@ -698,7 +690,7 @@
         step = i;
         $("status").title = "AI の返事が長く、1 回に書ける量で切れたので、続きを頼んでいます（" + i + "/" + C.MAX_CONTINUE + "）";
       };
-      const raw = sample ? C.readReply(await callAiMaybeSearch(userText, { system: C.sampleSystem(funText), maxTokens: C.SAMPLE_MAX_TOKENS }, search)).text : "";
+      const raw = sample ? C.readReply(await callAiMaybeSearch(userText, { system: C.SYSTEM_SAMPLE, maxTokens: C.SAMPLE_MAX_TOKENS }, search)).text : "";
       let reply = sample
         ? C.applyEdits(sample, raw)
         : await askGameHtml(userText, onStep, search, () => {

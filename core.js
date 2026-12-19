@@ -5,7 +5,7 @@
   "use strict";
 
   // アプリのバージョン（#44 の返事）。sw.js の VERSION と同じ文字にする（テストで確かめる）。中身を変えたら両方を上げる。
-  const APP_VERSION = "crypto_lab_game-v62";
+  const APP_VERSION = "crypto_lab_game-v63";
   /** sw.js の中身から VERSION を読む。読めなければ null。 */
   function parseSwVersion(text) {
     const m = /const VERSION = "([^"]+)"/.exec(String(text || ""));
@@ -57,35 +57,15 @@
     "- 画面の文は日本語。",
     "- コードは短く保つ（長いコメントや空行を減らし、同じ処理はまとめる）。",
     "- コードの囲みの前に、何を変えたかを 3 行までで書く。",
-    // Issue #104: 遊んで気持ちよいゲームにするための作り方（ゲームの手ごたえ〔game feel・juice〕として広く知られた工夫）
-    "遊んで気持ちよくするための作り方（新しく作るときは必ず、作り変えのときは壊さない範囲で）:",
-    "- 作り: 状態は「始めの画面 → 遊ぶ → 終わり」。requestAnimationFrame で回し、こまの間の秒（dt、0.05 秒まで）で動かす。canvas は devicePixelRatio（2 まで）に合わせ、毎こま画面の大きさを確かめる。",
-    "- 遊びの芯を 1 つに決め（例: アクションなら 走る・跳ぶ・よける）、それを気持ちよくすることに集中する。操作は 1〜3 つまで（画面にボタンを描くと頼まれたときは、そのボタン）。",
+    // Issue #180 の返事（2026-12-19）: 「AI を通すとゲームが同じようになる」ので、面白さの作り方（#104 の手ごたえの決まりと fun.md）は前書きから外した。
+    // 残すのは、作品が動くための決まり（音の鳴らし始め方・読み直し）と、あそびの記録の知らせ（#185。親が数える）だけ。
     "- 音を付けるとき: Web Audio でその場で作る。" + AUDIO_HOW,
-    "- 押したらすぐ反応する: どの操作にも、その場で音と見た目の返事を出す。跳ぶ・撃つは押した瞬間に動かし、着く少し前の押しも受ける（先行入力）。",
-    "- 手ごたえ: 当たったら画面を少し揺らし、0.05〜0.1 秒だけ止め（ヒットストップ）、色を光らせ、粒を飛ばす。取ったら粒と「+1」を浮かべ、続けて取ると音を上げる（コンボ）。動きは少しなめらかに追いかけさせる（急に跳ばない）。",
-    "- 公平さ: 危ない物は先に見せる。かならず通れる道を残す。自分の当たり判定は見た目より少し小さく、当たったあとは 1 秒ほど無敵にする。",
-    "- むずかしさ: 始めの数秒はやさしく、だんだん速く・多くする。ゴールまでの道のりか残り時間を見せる。",
-    "- 見やすさ: 主役と危ない物ははっきり違う色・形にし、背景より目立たせる。点・残り・❤ は画面の上の端にまとめる。",
-    "- 返す前に、使っている変数と関数がどれも決まっているか、名前がぶつかっていないか（同じ名前の var と function など）を読み直す。"
+    "- 返す前に、使っている変数と関数がどれも決まっているか、名前がぶつかっていないか（同じ名前の var と function など）を読み直す。",
+    "あそびの記録（親のページが数える）:",
+    "- 1 回が終わったら 1 度だけ、親へ parent.postMessage({ clMetaPlay: { game: 題名, score: 点, win: 勝ったか } }, \"*\") を送る。読み込んだときに parent.postMessage({ clMetaWanted: 題名 }, \"*\") を送る。どちらも try で囲み、親が無くても止めない。",
+    "- 親から message（e.source === window.parent のときだけ受ける）で clMetaLines（始めの画面に出す文の配列）と clMetaGotLines（その回にもらった物の文の配列）が届く。始めの画面と終わりの画面に小さく縁取りの字で出す。届かなければ何も出さない。Lv・続けた日・ごほうびの箱は親が数えるので、ゲームの中で作らない。"
   ];
   const SYSTEM = SYSTEM_LINES.join("\n");
-  // 決まりだけ（面白さの作り方の前まで）。fun.md が読めたときは、作り方をそちらに替える（#104 の返事）
-  const SYSTEM_BASE = SYSTEM_LINES.slice(0, SYSTEM_LINES.findIndex((l) => l.startsWith("遊んで気持ちよく"))).join("\n");
-
-  // ---- 面白さの基準（game_studio/fun.md。Issue #104 の返事、2026-12-06） ----
-  // repo に置いた Markdown を、AI に頼むたびに前書きへ足す。直せば次の版から AI の作り方が変わる（コードを直さなくてよい）。
-  // 読めないとき（古い取り置き・通信なしで初めて開いた など）は、SYSTEM に書いた作り方をそのまま使う。
-  const FUN_MAX = 6000;
-  const FUN_HEAD = "## 面白さの基準（このアプリの repo の fun.md。作るとき・作り変えるときに従う）\n";
-  /** fun.md の中身を、前書きに足せる形にする（HTML のコメントを外し、長さを確かめる）。使えなければ null。 */
-  function normFun(text) {
-    if (typeof text !== "string" || /^\s*<(!doctype|html)/i.test(text)) return null;   // 通信なしで index.html が代わりに返ったとき
-    const t = text.replace(/<!--[\s\S]*?-->/g, "").replace(/\n{3,}/g, "\n\n").trim();
-    return t.length >= 50 && t.length <= FUN_MAX ? t : null;
-  }
-  /** 全部書いてもらうときの前書き。fun.md が使えれば、作り方をそれに替える。 */
-  function gameSystem(fun) { const f = normFun(fun); return f ? SYSTEM_BASE + "\n\n" + FUN_HEAD + f : SYSTEM; }
 
   function validModel(m) {
     return typeof m === "string" && m.length > 0 && m.length <= 100 && /^[A-Za-z0-9._-]+$/.test(m);
@@ -181,8 +161,6 @@
     "- 画面の文は日本語。",
     "- 組の前に、何を変えたかを 2 行までで書く。ほかの説明は書かない。"
   ].join("\n");
-  /** サンプルを書き換えてもらうときの前書き。fun.md が使えれば後ろに足す（小さな工夫を選ぶときの基準）。 */
-  function sampleSystem(fun) { const f = normFun(fun); return f ? SYSTEM_SAMPLE + "\n\n" + FUN_HEAD + f : SYSTEM_SAMPLE; }
   /** ジャンルのボタンで作った作品に残す指示の文（さくひん に出る）。GENRES に無いジャンルは null。 */
   function sampleInstruction(genre) {
     if (!GENRES.includes(genre)) return null;
@@ -815,7 +793,6 @@
     GENRES, GENRE_PLAY, pickGenres, genreInstruction,
     SAMPLE_MAX_TOKENS, SYSTEM_SAMPLE, sampleInstruction, sampleMessage, applyEdits,
     TRIAL_MS, TRIAL_MAX_ERRORS, trialErrors, fixInstruction,
-    SYSTEM_BASE, FUN_MAX, FUN_HEAD, normFun, gameSystem, sampleSystem,
     SEARCH_MAX_USES, SEARCH_USD, WEB_SEARCH_TOOL, MAX_PAUSE, SEARCH_NOTE, searchOn, scratchOn, searchSystem, searchMaxCost, pauseMessages,
     modelLabel, validModel, validKey, userMessage, buildRequest, readText, splitReply, makeVersion, nextN, versionLabel, originLabel,
     EXPORT_MARK, exportHtml, exportFileName, htmlTitle, importCheck,
