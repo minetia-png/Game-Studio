@@ -8,7 +8,7 @@
   const M = typeof module !== "undefined" && module.exports ? require("./claude_models.js") : root.CL_CLAUDE;
 
   // アプリのバージョン（#44 の返事）。sw.js の VERSION と同じ文字にする（テストで確かめる）。中身を変えたら両方を上げる。
-  const APP_VERSION = "crypto_lab_game-v65";
+  const APP_VERSION = "crypto_lab_game-v66";
   /** sw.js の中身から VERSION を読む。読めなければ null。 */
   function parseSwVersion(text) {
     const m = /const VERSION = "([^"]+)"/.exec(String(text || ""));
@@ -153,7 +153,7 @@
   // ジャンルのボタンは、前は AI に HTML を全部書かせていた（出力が長く、1〜3 分かかる）。
   // かかる時間のほとんどは AI が書く量で決まるので、はじめから入れてあるサンプル（samples.js）を送り、
   // 「書き換える所だけ」を組で返してもらって、この端末でサンプルに当てはめる。返事が短いぶん早い。
-  const SAMPLE_MAX_TOKENS = 3000;
+  const SAMPLE_MAX_TOKENS = 6000;   // 考える分もここから使うので、返事の長さより多めに取る
   const EDIT_OPEN = "<<<<<<< 元", EDIT_MID = "=======", EDIT_CLOSE = ">>>>>>> 新";  const SYSTEM_SAMPLE = [
     "あなたは、スマホのブラウザで遊ぶ 1 枚の HTML のゲームのサンプルを、少しだけ書き換えて別のゲームに仕上げる係です。早く返すことがいちばん大事です。",
     "HTML の全体は返さないでください。書き換える所だけを、次の形の組で返してください（8 組まで。書き換えたあとの行は合わせて 60 行まで）。",
@@ -242,8 +242,10 @@
       out = src; failed += applied; applied = 0;
     }
     let note = (first < 0 ? t : t.slice(0, first)).replace(/```[a-z]*\s*$/, "").trim().slice(0, 300);
-    if (!applied) note = "（AI の書き換えが当てはまらなかったので、サンプルのままです）";
-    else if (failed) note += "\n（当てはまらなかった書き換え " + failed + " つは飛ばしました）";
+    const cut = !!(opt && opt.cut);           // 返事が長さの上限で切れた（閉じた組だけを当てている）
+    if (!applied) note = cut ? "（AI の返事が長さの上限で途中で切れたので、サンプルのままです）" : "（AI の書き換えが当てはまらなかったので、サンプルのままです）";
+    else if (cut) note += "\n（AI の返事が長さの上限で途中で切れたので、届いた書き換えだけを当てました）";
+    if (applied && failed) note += "\n（当てはまらなかった書き換え " + failed + " つは飛ばしました）";
     return { html: out, note, applied, failed };
   }
 

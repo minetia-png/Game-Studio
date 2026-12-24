@@ -389,6 +389,8 @@
       const r = C.readReply(i === 0 ? await callAiMaybeSearch(user, opt, search) : await callAi(user, opt));
       text = i === 0 ? r.text : C.joinContinuation(text, r.text);
       if (!r.cut) break;
+      // 文が 1 字も無いまま切れたら（考えるだけで上限に着いた）、付けて返す文が無いので続きは頼めない
+      if (!text.trim()) throw new Error("AI の返事が、文を書き始める前に長さの上限で切れました。作品は作っていません。もう一度送るか、指示を小さく分けてください");
       if (i >= C.MAX_CONTINUE) throw new Error(C.CUT_MESSAGE);
     }
     if (!text.trim()) throw new Error("AI の返事に文がありませんでした");
@@ -468,12 +470,12 @@
     });
   }
   /** 試運転して、エラーが出たら直した reply を返す。直せなければ、元の reply にエラーの断りを足して返す（作品は残す）。 */
-  async function checkReply(reply, sample, raw, onStep) {
+  async function checkReply(reply, sample, got, onStep) {
     let t = await trialRun(reply.html);
     if (!t.errors.length) return reply;
     if (sample) {
       // サンプルから: 費用をかけずに戻す。まず設定（CFG）の書き換えだけ、それでも出ればサンプルのまま
-      const cfgOnly = C.applyEdits(sample, raw, { onlyCfg: true });
+      const cfgOnly = C.applyEdits(sample, got.text, { onlyCfg: true, cut: got.cut });
       if (cfgOnly.applied && cfgOnly.html !== reply.html) {
         t = await trialRun(cfgOnly.html);
         if (!t.errors.length) return { ...cfgOnly, note: cfgOnly.note + "\n（🧪 試運転で、足した工夫がエラーになったので外し、設定の書き換えだけにしました）" };
@@ -695,14 +697,14 @@
         step = i;
         $("status").title = "AI の返事が長く、1 回に書ける量で切れたので、続きを頼んでいます（" + i + "/" + C.MAX_CONTINUE + "）";
       };
-      const raw = sample ? C.readReply(await callAiMaybeSearch(userText, { system: C.SYSTEM_SAMPLE, maxTokens: C.SAMPLE_MAX_TOKENS }, search)).text : "";
+      const got = sample ? C.readReply(await callAiMaybeSearch(userText, { system: C.SYSTEM_SAMPLE, maxTokens: C.SAMPLE_MAX_TOKENS }, search)) : { text: "", cut: false };
       let reply = sample
-        ? C.applyEdits(sample, raw)
+        ? C.applyEdits(sample, got.text, { cut: got.cut })
         : await askGameHtml(userText, onStep, search, () => {
           $("mkTitle").textContent = "🔁 AI の返事にゲームが無かったので、もう一度頼んでいます";
         });
       // 試運転（#104 の返事）: 作品にする前に動かしてエラーを集め、出たら直す（サンプルは書き換えを戻す、全部書いたものは AI に 1 回直してもらう）
-      reply = await checkReply(reply, sample, raw, onStep);
+      reply = await checkReply(reply, sample, got, onStep);
       const v = C.makeVersion(C.nextN(versions), {
         at: new Date().toISOString(), model, mode, from: from.n, instruction, note: reply.note, html: reply.html
       });
