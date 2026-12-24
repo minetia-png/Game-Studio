@@ -2384,6 +2384,11 @@
       const latest = C.parseSwVersion(await res.text());
       if (!latest) throw new Error("バージョンを読めませんでした");
       if (latest === C.APP_VERSION) { msg.textContent = "✅ 最新です（" + C.shortVersion(latest) + "）"; return; }
+      // 出した直後は、配るサイトが前のファイルを返すことがある。古いほうへ「更新」しない（#196）
+      if (C.isOlder(latest, C.APP_VERSION)) {
+        msg.textContent = "⏳ 今動いているのは " + C.shortVersion(C.APP_VERSION) + " です。サイトからは前の " + C.shortVersion(latest) + " が返ってきたので、更新しませんでした。10 分ほどおいて、もう一度確かめてください";
+        return;
+      }
       msg.textContent = "🆕 " + C.shortVersion(latest) + " があります（今は " + C.shortVersion(C.APP_VERSION) + "）。更新しています…";
       await applyUpdate();
     } catch (e) {

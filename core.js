@@ -5,11 +5,16 @@
   "use strict";
 
   // アプリのバージョン（#44 の返事）。sw.js の VERSION と同じ文字にする（テストで確かめる）。中身を変えたら両方を上げる。
-  const APP_VERSION = "crypto_lab_game-v63";
+  const APP_VERSION = "crypto_lab_game-v64";
   /** sw.js の中身から VERSION を読む。読めなければ null。 */
   function parseSwVersion(text) {
     const m = /const VERSION = "([^"]+)"/.exec(String(text || ""));
     return m ? m[1] : null;
+  }
+  /** a が b より古いバージョンか（末尾の v の後ろの数で比べる。数が読めなければ false）。配るサイトは、出した直後に前のファイルを返すことがある（#196） */
+  function isOlder(a, b) {
+    const n = (v) => { const m = /-v(\d+)$/.exec(String(v || "")); return m ? +m[1] : NaN; };
+    return n(a) < n(b);
   }
   /** 人に見せる短い形（crypto_lab_game-v19 → v19）。 */
   function shortVersion(v) {
@@ -786,7 +791,7 @@
   }
 
   const api = {
-    APP_VERSION, parseSwVersion, shortVersion,
+    APP_VERSION, parseSwVersion, shortVersion, isOlder,
     ENDPOINT, MAX_HTML, MAX_TOKENS, MAX_INSTRUCTION, DEFAULT_MODEL, MODELS, CREW, SYSTEM,
     MAX_RESEND, shouldResend, LOST_MESSAGE,
     MAX_CONTINUE, CONTINUE_PROMPT, CUT_MESSAGE, NO_HTML_PROMPT, readReply, continueMessages, joinContinuation,
