@@ -1,6 +1,6 @@
 // ゲーム工房のサンプルのゲーム（Issue #90）。土台のゲームの「🤖 AI に作ってもらう」のジャンルごとに、はじめから入れておく 1 枚の HTML。
 // AI には、このサンプルの「書き換える所だけ」を返してもらう（core.js の SYSTEM_SAMPLE・applyEdits）。HTML を全部書かせないので早い。
-// 作り: 共通の部品（奥行きのある場面〔ジャンルごとに 1 つ。#121〕・絵文字の立て札・Web Audio の音・タップ・手ごたえ〔揺れ・ヒットストップ・粒・浮かぶ文字。#104〕）
+// 作り: 共通の部品（平らな場面〔ジャンルごとに 1 つ。#121。#199 で 奥行きのある描き方をやめた〕・絵文字・Web Audio の音・タップ・手ごたえ〔揺れ・ヒットストップ・粒・浮かぶ文字。#104〕）
 // ＋ 型（はじめの 6 つ: 走る・よける・うつ・タイミング・たたかい・おぼえる。#121 で 9 つ、#138 でカメラ、#152 でレトロの 5 つ〔ブロックくずし・ピンボール・レトロシューティング・ヘビゲーム・パドルテニス〕を足した）＋ ジャンルごとの設定（CFG）。
 // どの型も、遊びの芯 1 つ・続けると増えるコンボ（か、それに当たるもの）・先に見せる知らせ・進むほど上がるむずかしさ・ときどき来る変化（パワーアップ・ボス・ぎゃく順）を持つ（走るは #104、ほかの 5 つは #113）。
 // 操作は画面の左・まん中・右をタップ（PC は ← → ・スペース・1 2 3、M で音を消す）。走る（run）だけは、左右が 1 列ずつ動く・まん中が跳ぶ（game.press）。
@@ -29,10 +29,10 @@
 // ---- 設定（ここの値を変えると、題名・見た目・音・手ごたえが変わる） ----
 @@CFG@@
 
-// ---- 共通の部品（奥行きのある場面・絵文字の立て札・音・タップ） ----
+// ---- 共通の部品（平らな場面・絵文字・音・タップ） ----
 var cv = document.getElementById("c"), g = cv.getContext("2d");
 var W = 0, H = 0, DPR = 1;
-var HOR = 0.36, FAR = 12, HZ = 0.6, LX = [-1, 0, 1];   // 地平線の高さ・いちばん奥・自分のいる奥行き・3 つの列の横の位置
+var HOR = 0.36, FAR = 12, HZ = 0.6, LX = [-1, 0, 1];   // 空の色が変わり終わる高さ・いちばん遠く・自分のいる所（z）・3 つの列の横の位置
 var state = "title", score = 0, timeLeft = 0, T = 0, dist = 0, lane = 1, won = false, endMsg = "", endAt = 0, last = 0;
 
 function showErr(e) { var d = document.getElementById("err"); d.style.display = "block"; d.textContent = "エラー: " + String((e && e.message) || e); }
@@ -48,20 +48,20 @@ function fit() {   // 毎こま大きさを見る（iPhone では読み込み直
   W = w; H = h; DPR = Math.min(2, window.devicePixelRatio || 1);
   cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
 }
-// 透視投影: x は横（-1.5〜1.5 が道）、y は高さ、z は奥行き（0 が手前）。奥ほど小さく、地平線へ寄る
+// 平らな画面の場所（#199）: x は横（-1・0・1 が 3 つの列）、y は高さ、z は自分からの遠さ（遠いほど上）。遠くても大きさは変わらない。
+// 場面ごとの置き方は VIEW（y 0 の所の高さ・step z 1 つで上がる分・x 列の間の広さ・k 絵の大きさ）
 function proj(x, y, z) {
-  var k = 1 / (1 + Math.max(-0.5, z) * 0.9), road = Math.min(W * 0.3, H * 0.34);
-  return { x: W / 2 + x * road * k, y: H * HOR + H * (0.92 - HOR) * k - y * road * k, k: k };
+  var road = Math.min(W * 0.3, H * 0.34);
+  return { x: W / 2 + x * road * VIEW.x, y: H * (VIEW.y - z * VIEW.step) - y * road * VIEW.k, k: VIEW.k };
 }
-function sprite(ch, x, y, z, size) {   // 絵文字を立て札のように立てる。足もとに影
+function sprite(ch, x, y, z, size) {   // 絵文字を平らに置く（影は付けない）
   if (!ch) return;
-  var p = proj(x, y, z), q = proj(x, 0, z), s = size * p.k * unit() / 20;
+  var p = proj(x, y, z), s = size * p.k * unit() / 20;
   if (s < 3) return;
-  g.fillStyle = "rgba(0,0,0,0.28)"; g.beginPath(); g.ellipse(q.x, q.y, s * 0.42, s * 0.13, 0, 0, 6.3); g.fill();
   g.fillStyle = "#000"; g.font = s + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "alphabetic";
   g.fillText(ch, p.x, p.y);
 }
-function drawAll(items) {   // 奥から手前の順に描く
+function drawAll(items) {   // 遠い物から順に描く
   items.sort(function (a, b) { return b.z - a.z; });
   for (var i = 0; i < items.length; i++) sprite(items[i].ch, items[i].x, items[i].y, items[i].z, items[i].size);
 }
@@ -80,71 +80,32 @@ function bar(x, y, w, h, frac, color) {
   g.fillStyle = "rgba(0,0,0,0.5)"; g.fillRect(x - 2, y - 2, w + 4, h + 4);
   g.fillStyle = color; g.fillRect(x, y, w * Math.max(0, Math.min(1, frac)), h);
 }
-function quad(a, b, c, d) { g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.lineTo(c.x, c.y); g.lineTo(d.x, d.y); g.closePath(); g.fill(); }
 `;
 
   // ---- 場面（Issue #121）: ジャンルごとに背景の作りを変える（前はどのジャンルも同じ「奥へのびる道」で、どれも同じに見えた）。
   // ここの関数はこのファイルでは呼ばない。sampleHtml が、そのジャンルの場面（SCENE_FNS の 1 つ）と、それが使う部品だけを
   // 文字にして（toString）サンプルの HTML へ入れる（全部の場面を入れると、AI へ送る量が増えるため）。
-  // どの場面も同じ奥行き（proj）で描き、3 つの列の場所は変わらない。1 を返した場面には地平線のもやを描かない。
+  // #199: どの場面も平らに描く（遠くを小さくしない・影や壁の奥行きを付けない）。画面の割り付け（上から見た道・正面のお店・水の中の断面 など）を場面ごとに変える。
   /* eslint-disable no-unused-vars, no-undef */
 function scR(i) { var v = Math.sin(i * 12.9898) * 43758.5453; return v - Math.floor(v); }   // 毎回同じになる乱れ（0〜1）
-function scSeg(s, f) {   // 奥から手前へ 1 区切りずつ f(番号, 手前の z, 奥の z, 縞の番号)。s が増えると手前へ流れる
-  var whole = Math.floor(s), part = s - whole;
-  for (var i = 16; i >= 0; i--) f(i, Math.max(-0.4, (i - part) * 0.8), (i + 1 - part) * 0.8, i + whole);
+function scX(x) { return proj(x, 0, 0).x; }   // 列の場所（-1・0・1）の 画面の横の場所
+function scFill(c, y0, y1) { g.fillStyle = c; g.fillRect(0, H * y0, W, H * (y1 - y0) + 1); }   // 横いっぱいの 色の帯（高さは 0〜1）
+function scCol(c, x0, x1) { g.fillStyle = c; g.fillRect(scX(x0), 0, scX(x1) - scX(x0), H); }   // 縦いっぱいの 色の帯
+function scBand(s, f) {   // 上から見た画面の 横の区切りごとに f(上の端, 高さ, 縞の番号)。s が増えると 下へ流れる（物の動きと同じ速さ）
+  var h = 0.8 * VIEW.step * H, whole = Math.floor(s), part = s - whole;
+  for (var i = Math.ceil(H / h) + 1; i >= -2; i--) f(H * VIEW.y - (i + 1 - part) * h, h, i + whole);
 }
-function scStrip(x0, x1, z0, z1, y) { y = y || 0; quad(proj(x0, y, z0), proj(x1, y, z0), proj(x1, y, z1), proj(x0, y, z1)); }   // 床の上の四角
-function scSide(x, y0, y1, z0, z1) { quad(proj(x, y0, z0), proj(x, y0, z1), proj(x, y1, z1), proj(x, y1, z0)); }   // 横を向いた板（壁・柵）
 function scLine(a, b, w) { g.lineWidth = w; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke(); }
-function scGround(c) { g.fillStyle = c; g.fillRect(0, H * HOR, W, H); }
-function scHills(s, c, a, h) {   // 遠くの山（道より遅く流れて奥行きが出る）。h は高さ
-  var hy = H * HOR;
-  g.fillStyle = c; g.globalAlpha = a; g.beginPath(); g.moveTo(0, hy);
-  for (var i = 0; i <= 12; i++) { var t = i + s * 0.02; g.lineTo(i * W / 12, hy - H * h * (1.2 + Math.sin(t * 1.7) + Math.sin(t * 0.6 + 1))); }
-  g.lineTo(W, hy); g.closePath(); g.fill(); g.globalAlpha = 1;
+function scEmoji(ch, x, y, size) { g.fillStyle = "#000"; g.font = size + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(ch, x, y); }
+function scSides(s, x, every) {   // 両わきを流れる CFG.side（every 区切りごと）
+  scBand(s, function (y, h, k) { if (k % every === 0) { scEmoji(CFG.side, scX(-x), y, unit() * 1.7); scEmoji(CFG.side, scX(x), y, unit() * 1.7); } });
 }
-function scMarks(s, xs, c, sx, every) {   // 流れる横線（c が無ければ描かない）と、両わき sx に立つ CFG.side（every 区切りごと）
-  g.strokeStyle = c || "#000";
-  scSeg(s, function (i, z0, z1, k) {
-    if (i < 1) return;
-    var l = proj(-xs, 0, z0);
-    if (c) { g.globalAlpha = Math.min(1, 0.5 * l.k + 0.05); scLine(l, proj(xs, 0, z0), Math.max(1, 3 * l.k)); g.globalAlpha = 1; }
-    if (sx && k % every === 0) { sprite(CFG.side, -sx, 0, z0, 90); sprite(CFG.side, sx, 0, z0, 90); }
-  });
-}
-function scTiles(s, xs, n, c1, c2) {   // 升目の床（横に n ます、2 色）
-  var w = 2 * xs / n;
-  scSeg(s, function (i, z0, z1, k) { for (var j = 0; j < n; j++) { g.fillStyle = (k + j) % 2 ? c1 : c2; scStrip(-xs + j * w, -xs + j * w + w, z0, z1); } });
-}
-function scGrid(s, xs, n, c, a) {   // 光る線の床（縦の線 n+1 本と、流れる横線）
-  g.strokeStyle = c; g.globalAlpha = a;
-  for (var j = 0; j <= n; j++) { var x = -xs + j * 2 * xs / n; scLine(proj(x, 0, -0.4), proj(x, 0, 14), 2); }
-  scSeg(s, function (i, z0) { var l = proj(-xs, 0, z0); scLine(l, proj(xs, 0, z0), Math.max(1, 2 * l.k)); });
+function scStars(s, n, c) {   // 上から下へ流れる星（宇宙）
+  g.fillStyle = c;
+  for (var i = 0; i < n; i++) { var r = 1 + scR(i + 90) * 2; g.globalAlpha = 0.3 + 0.6 * scR(i + 20); g.fillRect(scR(i) * W, (scR(i + 50) * H + s * unit() * (0.4 + r * 0.3)) % H, r, r); }
   g.globalAlpha = 1;
 }
-function scWalls(s, xs, ht, d, c, trim) {   // 奥の壁・左右の壁・天井（廊下・部屋）。区切りごとに柱、3 つごとに壁の CFG.side
-  g.fillStyle = c;
-  quad(proj(-xs, 0, d), proj(xs, 0, d), proj(xs, ht, d), proj(-xs, ht, d));
-  scSide(-xs, 0, ht, -0.4, d); scSide(xs, 0, ht, -0.4, d);
-  scStrip(-xs, xs, -0.4, d, ht);
-  g.fillStyle = "rgba(0,0,0,0.35)"; scStrip(-xs, xs, -0.4, d, ht);   // 天井は少し暗く
-  g.strokeStyle = trim;
-  scSeg(s, function (i, z0, z1, k) {
-    if (z0 > d) return;
-    var a = proj(-xs, 0, z0), b = proj(-xs, ht, z0), e = proj(xs, ht, z0), f = proj(xs, 0, z0);
-    g.lineWidth = Math.max(1, 5 * a.k); g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.lineTo(e.x, e.y); g.lineTo(f.x, f.y); g.stroke();
-    if (k % 3 === 0) { sprite(CFG.side, -xs + 0.25, ht * 0.4, z0 + 0.3, 70); sprite(CFG.side, xs - 0.25, ht * 0.4, z0 + 0.3, 70); }
-  });
-}
-function scStars(s, n, c) {   // 手前へ流れてくる星（宇宙）
-  g.fillStyle = c;
-  for (var i = 0; i < n; i++) {
-    var z = 14 - ((i * 3.7 + s * 2) % 14), p = proj((scR(i) - 0.5) * 12, 1.65 + (scR(i + 50) - 0.5) * 8, z), r = Math.max(1, 3 * p.k);
-    g.globalAlpha = Math.max(0, Math.min(1, 1.1 - z / 14)); g.fillRect(p.x - r / 2, p.y - r / 2, r, r);
-  }
-  g.globalAlpha = 1;
-}
-function scBeams(c, n, sway) {   // 上から照らすライト（舞台・カードの台）
+function scBeams(c, n, sway) {   // 上から照らすライト（カメラの部屋）
   g.fillStyle = c; g.globalAlpha = 0.16;
   for (var i = 0; i < n; i++) {
     var x = W * (i + 0.5) / n, d = Math.sin(T * 1.3 + i * 2) * W * sway;
@@ -152,21 +113,10 @@ function scBeams(c, n, sway) {   // 上から照らすライト（舞台・カ�
   }
   g.globalAlpha = 1;
 }
-function scEq(c) {   // 地平線で拍に合わせて動く棒（舞台）
-  var hy = H * HOR, n = 18, w = W / n;
-  g.fillStyle = c; g.globalAlpha = 0.7;
-  for (var i = 0; i < n; i++) { var h = H * 0.07 * (0.3 + 0.7 * Math.abs(Math.sin(T * 5 + i * 1.3) * Math.sin(T * 2.1 + i))); g.fillRect(i * w + 2, hy - h, w - 4, h); }
-  g.globalAlpha = 1;
-}
-function scWaves(s, c) {   // 水面の波
-  g.strokeStyle = c;
-  scSeg(s, function (i, z0) {
-    if (i < 1) return;
-    var k = proj(0, 0, z0).k;
-    g.globalAlpha = Math.min(0.8, 0.15 + k * 0.5); g.lineWidth = Math.max(1, 2.5 * k); g.beginPath();
-    for (var j = 0; j <= 16; j++) { var x = -4 + j * 0.5, p = proj(x, 0.04 * Math.sin(x * 3 + T * 2 + i), z0); if (j) g.lineTo(p.x, p.y); else g.moveTo(p.x, p.y); }
-    g.stroke();
-  });
+function scEq(c, y) {   // 拍に合わせて動く棒（舞台）。y は 棒の下の端
+  var n = 18, w = W / n;
+  g.fillStyle = c; g.globalAlpha = 0.45;
+  for (var i = 0; i < n; i++) { var h = H * 0.12 * (0.3 + 0.7 * Math.abs(Math.sin(T * 5 + i * 1.3) * Math.sin(T * 2.1 + i))); g.fillRect(i * w + 2, y - h, w - 4, h); }
   g.globalAlpha = 1;
 }
 function scCrowd(c, y) {   // 並んでゆれる人の影（客席）
@@ -182,16 +132,30 @@ function scClouds(ch, n) {   // 空を流れる絵文字（雲など）
   for (var i = 0; i < n; i++) g.fillText(ch, (scR(i + 9) * W + T * u * (0.6 + scR(i) * 0.6)) % (W + u * 4) - u * 2, H * HOR * (0.25 + 0.5 * scR(i + 3)));
   g.globalAlpha = 1;
 }
-const SCENE_PARTS = [scR, scSeg, scStrip, scSide, scLine, scGround, scHills, scMarks, scTiles, scGrid, scWalls, scStars, scBeams, scEq, scWaves, scCrowd, scClouds];
+const SCENE_PARTS = [scR, scX, scFill, scCol, scBand, scLine, scEmoji, scSides, scStars, scBeams, scEq, scCrowd, scClouds];
+// 場面ごとの 物の置き方（#199。proj が使う VIEW）: y は z が 0 の所の高さ・step は z 1 つで上がる分（画面の高さに対する割合）・x は列の間の広さ・k は絵の大きさ。
+// 無い場面は FLAT（手ごたえの部品を 画面の場所で使うだけの場面。各型の at() と同じ場所になる）
+const FLAT = { y: 0.92, step: 0.07, x: 1, k: 1 };
+const SCENE_VIEW = {
+  road: { y: 0.92, step: 0.07, x: 0.8, k: 0.6 },
+  highway: { y: 0.92, step: 0.07, x: 0.8, k: 0.6 },   // 上から見た道（12 先が 画面の上の端）
+  path: { y: 0.92, step: 0.13, x: 1, k: 0.6 },        // 上から見た地図（分かれ道の先が 画面のまん中）
+  hall: { y: 0.92, step: 0.06, x: 0.9, k: 0.6 },
+  room: { y: 0.92, step: 0.13, x: 1, k: 0.6 },        // 正面から見た部屋（調べる物が 床のきわに並ぶ）
+  space: { y: 0.92, step: 0.07, x: 1, k: 0.6 },
+  stage: { y: 0.92, step: 0.07, x: 1, k: 0.6 },
+  sea: { y: 0.5, step: -0.07, x: 1, k: 0.6 },         // 水の中の断面（z が増えるほど 深い）
+  shop: { y: 0.92, step: 0.13, x: 0.8, k: 0.55 },     // 正面から見たお店（客は カウンターの向こう・台は 手前）
+  dungeon: { y: 0.92, step: 0.2375, x: 1, k: 0.42 },
+  ring: { y: 0.62, step: 0, x: 1, k: 0.4 },           // 横から見たリング（2 人は 同じ床の線に立つ）
+  table: { y: 0.92, step: 0.149, x: 1, k: 0.28 },
+  puzzle: { y: 0.92, step: 0.24, x: 0.68, k: 0.5 }
+};
 const SCENE_FNS = {   // 場面の名前 → 描き方（THEMES の scene で選ぶ）
-  road: function (s) {   // 奥へのびる道（ふちの 2 色の縞・流れる横線・道ばたの立て札）
-    scHills(s, CFG.ground, 0.55, 0.025); scGround(CFG.ground);
-    scSeg(s, function (i, z0, z1, k) {
-      g.fillStyle = CFG.road; scStrip(-1.5, 1.5, z0, z1);
-      g.fillStyle = k % 2 ? CFG.line : "rgba(0,0,0,0.35)"; scStrip(-1.62, -1.5, z0, z1); scStrip(1.5, 1.62, z0, z1);
-    });
-    g.fillStyle = CFG.road; scStrip(-1.5, 1.5, 12.7, 60);
-    scMarks(s, 1.5, CFG.line, 2.1, 3);
+  road: function (s) {   // 上から見た道（両わきの 2 色の縞・流れる絵文字）。知らない名前のときの代わり
+    scFill(CFG.ground, 0, 1); scCol(CFG.road, -1.5, 1.5);
+    scBand(s, function (y, h, k) { g.fillStyle = k % 2 ? CFG.line : "rgba(0,0,0,0.35)"; g.fillRect(scX(-1.6), y, scX(-1.5) - scX(-1.6), h); g.fillRect(scX(1.5), y, scX(1.6) - scX(1.5), h); });
+    scSides(s, 1.87, 3);
   },
   street: function (s) {   // 横から見た 街の試合場（遠くのビルと窓・ゆれる客・石の地面。#121 の返事）。地面の高さは H * 0.72
     var gy = H * 0.72, i, w = W / 9;
@@ -207,56 +171,65 @@ const SCENE_FNS = {   // 場面の名前 → 描き方（THEMES の scene で選
     g.fillStyle = CFG.road; g.fillRect(0, gy, W, H - gy);
     g.fillStyle = CFG.line; g.fillRect(0, gy, W, Math.max(2, H * 0.006));
     g.strokeStyle = "rgba(0,0,0,0.25)"; g.lineWidth = 2;
-    for (i = 0; i <= 8; i++) { g.beginPath(); g.moveTo(i * W / 8, gy); g.lineTo(i * W / 8 + (i - 4) * W * 0.04, H); g.stroke(); }   // 石だたみの目地（手前へ広がる）
-    return 1;
+    for (i = 0; i <= 8; i++) scLine({ x: i * W / 8, y: gy }, { x: i * W / 8, y: H }, 2);   // 石だたみの目地（まっすぐ。#199）
+    for (i = 1; i < 4; i++) scLine({ x: 0, y: gy + i * H * 0.07 }, { x: W, y: gy + i * H * 0.07 }, 2);
   },
-  highway: function (s) {   // 高速道路（列の間の破線・白い端の線・ガードレール・雲）
-    scClouds("☁️", 4); scHills(s, CFG.ground, 0.4, 0.015); scGround(CFG.ground);
-    g.fillStyle = CFG.road; scStrip(-1.75, 1.75, -0.4, 60);
-    scSeg(s, function (i, z0, z1, k) {
-      g.fillStyle = CFG.line; if (k % 2) { scStrip(-0.53, -0.47, z0, z1); scStrip(0.47, 0.53, z0, z1); }
-      g.fillStyle = "#e5e7eb"; scStrip(-1.72, -1.62, z0, z1); scStrip(1.62, 1.72, z0, z1);
-      g.fillStyle = "#cbd5e1"; scSide(-1.95, 0.22, 0.38, z0, z1); scSide(1.95, 0.22, 0.38, z0, z1);
-    });
-    scMarks(s, 1.75, null, 2.6, 4);
+  highway: function (s) {   // 真上から見た高速道路（草の縞・列の間の破線・白い端の線・流れる木）
+    scFill(CFG.ground, 0, 1);
+    scBand(s, function (y, h, k) { if (k % 2) { g.fillStyle = "rgba(255,255,255,0.1)"; g.fillRect(0, y, W, h); } });
+    scCol(CFG.road, -1.6, 1.6); scCol("#e5e7eb", -1.55, -1.48); scCol("#e5e7eb", 1.48, 1.55);
+    scBand(s, function (y, h, k) { if (k % 2) { g.fillStyle = CFG.line; g.fillRect(scX(-0.5) - 2, y, 4, h); g.fillRect(scX(0.5) - 2, y, 4, h); } });
+    scSides(s, 1.87, 4);
   },
-  path: function (s) {   // 森の小道（くねる土の道・しげる木・たれるつる）
-    scHills(s, CFG.ground, 0.9, 0.06); scGround(CFG.ground);
-    scSeg(s, function (i, z0, z1, k) {
-      var a = 0.18 * Math.sin(k * 0.7), b = 0.18 * Math.sin((k + 1) * 0.7);
-      g.fillStyle = CFG.road; quad(proj(-1.6 + a, 0, z0), proj(1.6 + a, 0, z0), proj(1.6 + b, 0, z1), proj(-1.6 + b, 0, z1));
-      var p = proj(a + (scR(k) - 0.5) * 2.4, 0, z0), r = unit() * 0.4 * p.k;
-      g.fillStyle = "rgba(0,0,0,0.2)"; g.fillRect(p.x - r, p.y - r / 2, r * 2, r);   // 小石
-    });
-    scMarks(s, 1.6, null, 2.0, 1);
-    g.strokeStyle = CFG.ground; g.fillStyle = CFG.ground;
-    for (var i = 0; i < 9; i++) {
-      var x = (i + 0.5) * W / 9, h = H * (0.06 + 0.1 * scR(i + 20)), sw = Math.sin(T + i) * 4;
-      scLine({ x: x, y: 0 }, { x: x + sw, y: h }, 3); g.beginPath(); g.arc(x + sw, h, 6, 0, 6.3); g.fill();
+  path: function () {   // 上から見た 森の地図（まん中から 3 本に分かれて また集まる土の道・まわりの木）
+    scFill(CFG.ground, 0, 1);
+    var i, j, u = unit(), a = proj(0, 0, 0.4), b = proj(0, 0, 4.2);
+    g.fillStyle = CFG.sky[1]; g.globalAlpha = 0.25;
+    for (i = 0; i < 60; i++) g.fillRect(scR(i) * W, scR(i + 200) * H, u * 0.3, u * 0.3);
+    g.globalAlpha = 1; g.lineCap = "round"; g.lineJoin = "round";
+    for (j = 0; j < 2; j++) for (i = -1; i < 2; i++) {   // 道（ふちの色 → 土の色）
+      var c = proj(i, 0, 1.6), d = proj(i, 0, 3.2);
+      g.strokeStyle = j ? CFG.road : CFG.line; g.lineWidth = u * (j ? 2.2 : 2.7);
+      g.beginPath(); g.moveTo(a.x, H * 1.1); g.lineTo(a.x, a.y); g.lineTo(c.x, c.y); g.lineTo(d.x, d.y); g.lineTo(b.x, b.y); g.stroke();
     }
+    for (i = 0; i < 14; i++) scEmoji(CFG.side, W * (i % 2 ? 0.93 + 0.07 * scR(i) : 0.07 * scR(i)), H * (i + 0.5) / 14, u * 2);
+    for (i = 0; i < 7; i++) scEmoji(CFG.side, W * (i + 0.5) / 7, H * (0.1 + 0.05 * scR(i + 40)), u * 2);
   },
-  hall: function (s) {   // 長い廊下（板の床・じゅうたん・壁・柱・ときどき暗くなる明かり）
-    scGround(CFG.ground); scTiles(s, 1.8, 1, CFG.road, CFG.ground);
-    g.fillStyle = "rgba(120,0,20,0.35)"; scStrip(-0.9, 0.9, -0.4, 14);
-    scWalls(s, 1.8, 2.6, 14, CFG.ground, CFG.line);
-    if (Math.sin(T * 11) + Math.sin(T * 6.7) > 1.75) { g.fillStyle = "rgba(0,0,0,0.45)"; g.fillRect(0, 0, W, H); }
+  hall: function (s) {   // 上から見た 夜の廊下（板の床・赤いじゅうたん・両わきの壁と明かり・ときどき暗くなる）
+    scFill(CFG.ground, 0, 1); scCol(CFG.road, -1.3, 1.3);
+    scBand(s, function (y, h) { g.fillStyle = "rgba(0,0,0,0.35)"; g.fillRect(scX(-1.3), y, scX(1.3) - scX(-1.3), 2); });
+    scCol("rgba(120,0,20,0.5)", -0.45, 0.45); scCol(CFG.line, -1.34, -1.3); scCol(CFG.line, 1.3, 1.34);
+    scSides(s, 1.52, 4);
+    if (Math.sin(T * 11) + Math.sin(T * 6.7) > 1.75) scFill("rgba(0,0,0,0.45)", 0, 1);
   },
-  room: function () {   // せまい部屋（升目の床・壁・奥のとびら）
-    scGround(CFG.ground); scTiles(0, 1.9, 4, CFG.road, CFG.ground);
-    scWalls(0, 1.9, 2.4, 4.6, CFG.road, CFG.line);
-    sprite("🚪", 0.75, 0, 4.5, 200);
-    return 1;
+  room: function () {   // 正面から見た部屋（縞の壁紙・まど・とびら・板の床）
+    scFill(CFG.road, 0, 0.56);
+    var i, n = 12, u = unit(), dx = scX(0.5);
+    g.fillStyle = "rgba(255,255,255,0.06)";
+    for (i = 0; i < n; i += 2) g.fillRect(i * W / n, 0, W / n, H * 0.56);
+    g.fillStyle = CFG.sky[1]; g.fillRect(scX(-0.5) - u * 1.6, H * 0.36, u * 3.2, u * 3);   // まど
+    g.strokeStyle = CFG.line; g.lineWidth = 3; g.strokeRect(scX(-0.5) - u * 1.6, H * 0.36, u * 3.2, u * 3);
+    g.fillStyle = "#78350f"; g.fillRect(dx - u * 1.6, H * 0.56 - u * 5, u * 3.2, u * 5); g.strokeRect(dx - u * 1.6, H * 0.56 - u * 5, u * 3.2, u * 5);   // とびら
+    g.fillStyle = CFG.line; g.fillRect(dx + u * 0.8, H * 0.56 - u * 2.5, u * 0.4, u * 0.4);
+    scFill(CFG.ground, 0.56, 1); scFill(CFG.line, 0.56, 0.565);
+    g.strokeStyle = "rgba(255,255,255,0.1)";
+    for (i = 1; i < 6; i++) scLine({ x: 0, y: H * (0.56 + i * 0.075) }, { x: W, y: H * (0.56 + i * 0.075) }, 2);
   },
-  field: function (s) {   // 畑（うねの縞・まわりの木・流れる雲）
-    scClouds("☁️", 3); scHills(s, CFG.line, 0.35, 0.02); scGround(CFG.ground);
-    for (var j = 0; j < 8; j++) { g.fillStyle = j % 2 ? CFG.ground : CFG.road; scStrip(-2.4 + j * 0.6, -1.8 + j * 0.6, -0.4, 40); }
-    scMarks(s, 2.4, "rgba(0,0,0,0.12)", 2.7, 2);
+  field: function () {   // 横から見た畑（空と雲・まるい木の並び・よこの うねの縞・下の花）
+    scClouds("☁️", 3);
+    var i;
+    g.fillStyle = CFG.line; g.globalAlpha = 0.45;
+    for (i = 0; i < 9; i++) { g.beginPath(); g.arc((i + 0.5) * W / 9, H * 0.44, W / 14, 0, 6.3); g.fill(); }
+    g.globalAlpha = 1;
+    for (i = 0; i < 8; i++) scFill(i % 2 ? CFG.road : CFG.ground, 0.44 + i * 0.07, 0.51 + i * 0.07);
+    for (i = 0; i < 8; i++) scEmoji(CFG.side, (i + 0.5) * W / 8, H * 0.965, unit() * 1.6);
   },
-  space: function (s) {   // 宇宙（流れてくる星・光る線の床・遠くの星）
-    g.fillStyle = CFG.sky[0]; g.fillRect(0, H * HOR, W, H);
-    g.fillStyle = CFG.line; g.globalAlpha = 0.25; g.beginPath(); g.arc(W * 0.8, H * HOR * 0.45, Math.min(W, H) * 0.12, 0, 6.3); g.fill(); g.globalAlpha = 1;
-    scStars(s, 70, "#fff"); scGrid(s, 1.8, 6, CFG.line, 0.45);
-    return 1;
+  space: function (s) {   // 上から見た宇宙（下へ流れる星・まるい惑星・列の点線）
+    scFill(CFG.sky[0], 0, 1);
+    g.fillStyle = CFG.line; g.globalAlpha = 0.25; g.beginPath(); g.arc(W * 0.8, H * 0.2, Math.min(W, H) * 0.12, 0, 6.3); g.fill(); g.globalAlpha = 1;
+    scStars(s, 70, "#fff");
+    scBand(s, function (y, h) { g.fillStyle = CFG.line; g.globalAlpha = 0.3; for (var i = -1; i < 2; i++) g.fillRect(scX(i) - 1, y, 2, h * 0.25); });
+    g.globalAlpha = 1;
   },
   map: function () {   // 上から見た 野原（草の地・草の点・ちらばる木の絵文字。曲がった道・空き地・城は 型 build が描く。#186 で 前の castle〔3 本の道を奥から見る〕から替えた）
     g.fillStyle = CFG.ground; g.fillRect(0, 0, W, H);
@@ -266,54 +239,78 @@ const SCENE_FNS = {   // 場面の名前 → 描き方（THEMES の scene で選
     g.globalAlpha = 0.6; g.fillStyle = "#000"; g.font = (u * 1.4) + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
     for (i = 0; i < 10; i++) g.fillText(CFG.side, scR(i + 7) * W, scR(i + 31) * H);
     g.globalAlpha = 1;
-    return 1;
   },
-  stage: function (s) {   // 舞台（光る 3 本の道・拍で動く棒・ゆれるライト）
-    scGround(CFG.ground); scEq(CFG.line);
-    g.fillStyle = CFG.road; scStrip(-1.6, 1.6, -0.4, 40);
-    scGrid(s, 1.5, 3, CFG.line, 0.8);
-    scBeams(CFG.ring || CFG.line, 4, 0.25);
-    return 1;
+  stage: function (s) {   // 音ゲームの画面（正面から見た 3 本の列・下へ流れる拍の線・合わせる線・うしろで動く棒）
+    scFill(CFG.ground, 0, 1); scEq(CFG.line, H * 0.5); scEq(CFG.line, H);
+    var i, hit = proj(0, 0, HZ).y;
+    for (i = -1; i < 2; i++) { scCol(i ? CFG.road : CFG.sky[0], i - 0.48, i + 0.48); scCol(CFG.line, i - 0.48, i - 0.46); scCol(CFG.line, i + 0.46, i + 0.48); }
+    scBand(s, function (y, h, k) { if (k % 2) { g.fillStyle = "rgba(255,255,255,0.15)"; g.fillRect(scX(-1.48), y, scX(1.48) - scX(-1.48), 2); } });
+    g.fillStyle = CFG.line; g.fillRect(scX(-1.48), hit + 4, scX(1.48) - scX(-1.48), 4);
+    for (i = -1; i < 2; i += 2) scEmoji(CFG.side, W / 2 + i * W * 0.44, H * 0.96, unit() * (1.6 + 0.3 * Math.abs(Math.sin(T * 6))));
   },
-  sea: function (s) {   // 海（遠くの島・波・手前の桟橋・舟）
-    scClouds("☁️", 3); scHills(s * 0.3, "#166534", 0.8, 0.012); scGround(CFG.ground); scWaves(s, CFG.line);
-    for (var j = 0; j < 6; j++) { g.fillStyle = j % 2 ? "#92400e" : "#a16207"; scStrip(-1.8, 1.8, -0.4 + j * 0.2, -0.2 + j * 0.2); }
-    scMarks(s, 1.8, null, 2.8, 4);
+  sea: function () {   // 海を 横から切った断面（空と雲・波の線・深いほど濃い水・右へ深くなる砂の底・まん中の舟）
+    scClouds("☁️", 3);
+    scFill(CFG.ground, 0.5, 1); scFill("rgba(0,0,0,0.15)", 0.66, 1); scFill("rgba(0,0,0,0.2)", 0.8, 1);
+    var i, u = unit();
+    g.fillStyle = "#d6b98c"; g.beginPath(); g.moveTo(0, H * 0.7); g.lineTo(W * 0.35, H * 0.78); g.lineTo(W, H * 0.93); g.lineTo(W, H); g.lineTo(0, H); g.closePath(); g.fill();   // 砂の底
+    for (i = 0; i < 5; i++) scEmoji("🌿", W * (0.08 + i * 0.21), H * (0.75 + i * 0.048), u * 1.2);
+    g.strokeStyle = CFG.line; g.lineWidth = 3; g.beginPath(); g.moveTo(0, H * 0.5);
+    for (i = 0; i <= 40; i++) g.lineTo(i * W / 40, H * 0.5 + Math.sin(i * 0.9 + T * 2) * u * 0.2);
+    g.stroke();
+    scEmoji(CFG.side, W * (0.12 + 0.03 * Math.sin(T * 0.4)), H * 0.5 - u * 0.7, u * 1.6);
+    g.fillStyle = "#92400e"; g.beginPath(); g.moveTo(W / 2 - u * 3, H * 0.5); g.lineTo(W / 2 + u * 3, H * 0.5); g.lineTo(W / 2 + u * 2, H * 0.5 + u * 1.3); g.lineTo(W / 2 - u * 2, H * 0.5 + u * 1.3); g.closePath(); g.fill();   // 舟
   },
-  shop: function () {   // お店の中（升目の床・壁・奥ののれん・手前のカウンター）
-    scGround(CFG.ground); scTiles(0, 2.2, 6, CFG.road, CFG.ground);
-    scWalls(0, 2.2, 2.2, 5, CFG.sky[1], CFG.ground);
+  shop: function () {   // 正面から見たお店（壁・のれん・ちょうちん・木のカウンター・手前の台所のタイル）
+    scFill(CFG.sky[1], 0, 0.505);
+    var i, j, n = 6, u = unit(), w = W * 0.76 / n;
+    g.fillStyle = "rgba(0,0,0,0.06)";
+    for (i = 0; i < 10; i += 2) g.fillRect(i * W / 10, 0, W / 10, H * 0.505);
+    g.fillStyle = CFG.ground; g.fillRect(W * 0.1, H * 0.235, W * 0.8, 4);   // のれんの さお
     g.fillStyle = CFG.sky[0];
-    for (var j = 0; j < 5; j++) { var x = -1.6 + j * 0.66; quad(proj(x, 2.2, 4.95), proj(x + 0.58, 2.2, 4.95), proj(x + 0.58, 1.4, 4.95), proj(x, 1.4, 4.95)); }
-    g.fillRect(0, H * 0.95, W, H * 0.05);
-    return 1;
+    for (i = 0; i < n; i++) g.fillRect(W * 0.12 + i * w + 1, H * 0.24, w - 2, H * 0.06);
+    scEmoji(CFG.side, W * 0.05, H * 0.26, u * 1.8); scEmoji(CFG.side, W * 0.95, H * 0.26, u * 1.8);
+    scFill(CFG.road, 0.505, 0.62); scFill(CFG.ground, 0.505, 0.525);   // カウンター
+    scFill("#e7e5e4", 0.62, 1);
+    g.strokeStyle = "rgba(0,0,0,0.12)";
+    for (j = 0; j < 7; j++) scLine({ x: 0, y: H * (0.62 + j * 0.06) }, { x: W, y: H * (0.62 + j * 0.06) }, 2);
+    for (i = 0; i <= 10; i++) scLine({ x: i * W / 10, y: H * 0.62 }, { x: i * W / 10, y: H }, 2);
+    scFill(CFG.ground, 0.79, 0.86);   // 台を のせる 調理台
   },
-  dungeon: function (s) {   // 塔の中（石の床・石の壁の目地・柱・たいまつ）
-    scGround(CFG.ground); scTiles(s, 2, 4, CFG.road, CFG.ground);
-    scWalls(s, 2, 3, 14, CFG.road, CFG.line);
+  dungeon: function () {   // 正面から見た 塔の中（れんがの壁・左右のたいまつ・石の床）
+    scFill(CFG.road, 0, 0.53);
+    var i, j, u = unit(), bh = H * 0.053, bw = W / 6;
     g.strokeStyle = CFG.ground;
-    for (var y = 0.6; y < 3; y += 0.6) { scLine(proj(-2, y, -0.4), proj(-2, y, 14), 2); scLine(proj(2, y, -0.4), proj(2, y, 14), 2); }
+    for (j = 0; j < 10; j++) {
+      scLine({ x: 0, y: j * bh }, { x: W, y: j * bh }, 2);
+      for (i = 0; i < 7; i++) scLine({ x: (i + (j % 2) / 2) * bw, y: j * bh }, { x: (i + (j % 2) / 2) * bw, y: (j + 1) * bh }, 2);
+    }
+    for (i = 0; i < 2; i++) {
+      var x = W * (i ? 0.9 : 0.1), r = u * (2 + 0.3 * Math.sin(T * 9 + i));
+      g.fillStyle = "rgba(255,190,90,0.25)"; g.beginPath(); g.arc(x, H * 0.36, r, 0, 6.3); g.fill(); scEmoji(CFG.side, x, H * 0.36, u * 1.8);
+    }
+    scFill(CFG.ground, 0.53, 1); scFill(CFG.line, 0.53, 0.536);
   },
-  ring: function () {   // 試合のリング（客席・マット・2 本の柱・3 本のロープ）
-    scGround(CFG.ground); scCrowd("rgba(0,0,0,0.45)", H * HOR + H * 0.02);
-    g.fillStyle = CFG.road; scStrip(-2.2, 2.2, -0.4, 6.5);
-    var k = proj(0, 0, 6.5).k;
+  ring: function () {   // 横から見た 試合のリング（客席・3 本のロープ・左右の柱・マット）
+    scFill(CFG.ground, 0, 1); scCrowd("rgba(0,0,0,0.3)", H * 0.42); scCrowd("rgba(0,0,0,0.5)", H * 0.47);
     g.strokeStyle = CFG.line;
-    for (var j = 1; j <= 3; j++) { var y = j * 0.33; scLine(proj(-2.2, y, 6.5), proj(2.2, y, 6.5), 1 + 3 * k); scLine(proj(-2.2, y, -0.4), proj(-2.2, y, 6.5), 3); scLine(proj(2.2, y, -0.4), proj(2.2, y, 6.5), 3); }
-    g.strokeStyle = "#d4d4d8"; scLine(proj(-2.2, 0, 6.5), proj(-2.2, 1.15, 6.5), 2 + 8 * k); scLine(proj(2.2, 0, 6.5), proj(2.2, 1.15, 6.5), 2 + 8 * k);
-    return 1;
+    for (var j = 1; j <= 3; j++) scLine({ x: 0, y: H * (0.6 - j * 0.045) }, { x: W, y: H * (0.6 - j * 0.045) }, 4);
+    g.fillStyle = "#d4d4d8"; g.fillRect(W * 0.02, H * 0.44, W * 0.025, H * 0.16); g.fillRect(W * 0.955, H * 0.44, W * 0.025, H * 0.16);
+    scFill(CFG.road, 0.6, 0.65); scFill(CFG.sky[0], 0.65, 1); scFill(CFG.line, 0.65, 0.655);
   },
-  table: function () {   // カードの台（暗い部屋・緑の台・木のふち・上のあかり）
-    g.fillStyle = CFG.ground; g.fillRect(0, 0, W, H);
-    var p = proj(0, 0, 2.5), rx = W * 0.62, ry = H * 0.3, u = unit();
-    g.fillStyle = "#78350f"; g.beginPath(); g.ellipse(p.x, p.y, rx + u, ry + u, 0, 0, 6.3); g.fill();
-    g.fillStyle = CFG.road; g.beginPath(); g.ellipse(p.x, p.y, rx, ry, 0, 0, 6.3); g.fill();
-    g.strokeStyle = CFG.line; g.globalAlpha = 0.5; g.lineWidth = 2; g.beginPath(); g.ellipse(p.x, p.y, rx * 0.8, ry * 0.8, 0, 0, 6.3); g.stroke(); g.globalAlpha = 1;
-    scBeams("#fff7c2", 1, 0.03);
-    return 1;
+  table: function () {   // 真上から見た カードの台（緑の布・木のふち・内がわの線・四すみの絵文字）
+    scFill(CFG.road, 0, 1);
+    var u = unit(), i;
+    g.strokeStyle = CFG.line; g.globalAlpha = 0.4; g.lineWidth = 2; g.strokeRect(u * 1.6, u * 1.6, W - u * 3.2, H - u * 3.2); g.globalAlpha = 1;
+    g.strokeStyle = "#78350f"; g.lineWidth = u * 1.4; g.strokeRect(0, 0, W, H);
+    g.globalAlpha = 0.5;
+    for (i = 0; i < 4; i++) scEmoji(CFG.side, i % 2 ? W - u * 3 : u * 3, H * (i < 2 ? 0.2 : 0.78), u * 1.8);
+    g.globalAlpha = 1;
   },
-  puzzle: function (s) {   // ふしぎな部屋（升目の床・光る線・浮かんで回る形）
-    scGround(CFG.ground); scTiles(s, 2.4, 6, CFG.road, CFG.ground); scGrid(s, 2.4, 6, CFG.line, 0.35);
+  puzzle: function () {   // 平らな もようの壁（2 色の升目・浮かんで回る四角）
+    scFill(CFG.ground, 0, 1);
+    var n = 6, w = W / n, m = Math.ceil(H / w), c, r;
+    g.fillStyle = CFG.road; g.globalAlpha = 0.5;
+    for (r = 0; r < m; r++) for (c = 0; c < n; c++) if ((r + c) % 2) g.fillRect(c * w, r * w, w, w);
     g.strokeStyle = CFG.line; g.lineWidth = 3; g.globalAlpha = 0.6;
     for (var i = 0; i < 6; i++) {
       var x = W * scR(i + 30), y = H * HOR * (0.2 + 0.6 * scR(i + 40)) + Math.sin(T + i) * 8, r = unit() * (0.6 + scR(i)), a = T * (0.5 + scR(i + 60));
@@ -323,10 +320,12 @@ const SCENE_FNS = {   // 場面の名前 → 描き方（THEMES の scene で選
     }
     g.globalAlpha = 1;
   },
-  mirror: function () {   // カメラの部屋（升目の床・上からのライト）。カメラが映ると その上に 自分の姿が重なる（#138）
-    scGround(CFG.ground); scTiles(0, 2.4, 6, CFG.road, CFG.ground);
+  mirror: function () {   // カメラの部屋（たての縞の壁・上からのライト）。カメラが映ると その上に 自分の姿が重なる（#138）
+    scFill(CFG.ground, 0, 1);
+    g.fillStyle = CFG.road; g.globalAlpha = 0.6;
+    for (var i = 0; i < 10; i += 2) g.fillRect(i * W / 10, 0, W / 10, H);
+    g.globalAlpha = 1;
     scBeams(CFG.line, 3, 0.2);
-    return 1;
   },
   arcade: function (s) {   // むかしの ゲーム機の画面（暗い地・ゆっくり流れる うすい升目・走査線・ふちの光・下のすみの絵文字。#152）
     g.fillStyle = CFG.ground; g.fillRect(0, 0, W, H);
@@ -341,7 +340,6 @@ const SCENE_FNS = {   // 場面の名前 → 描き方（THEMES の scene で選
     g.fillText(CFG.side, u, H - u); g.fillText(CFG.side, W - u, H - u);
     g.globalAlpha = 1;
     g.strokeStyle = CFG.line; g.lineWidth = 3; g.strokeRect(1.5, 1.5, W - 3, H - 3);
-    return 1;
   },
   pintable: function (s) {   // ピンボールの台（暗い部屋・たてに長い台の面・ゆれる輪の もよう・ふちの光。#152）。台の幅は 型 pinball の tbl() と同じ
     g.fillStyle = CFG.ground; g.fillRect(0, 0, W, H);
@@ -354,7 +352,6 @@ const SCENE_FNS = {   // 場面の名前 → 描き方（THEMES の scene で選
     g.fillText(CFG.side, x0 + tw * 0.08, H * 0.6); g.fillText(CFG.side, x0 + tw * 0.92, H * 0.6);
     g.globalAlpha = 1;
     g.strokeStyle = CFG.line; g.lineWidth = 4; g.strokeRect(x0 + 2, 2, tw - 4, H + 8);
-    return 1;
   },
   nightsky: function (s) {   // 夜空（上から下への ぼかし・またたく星・下の地面と その線。#152 の返事）
     var gr = g.createLinearGradient(0, 0, 0, H), i;
@@ -365,14 +362,12 @@ const SCENE_FNS = {   // 場面の名前 → 描き方（THEMES の scene で選
     g.globalAlpha = 1;
     g.fillStyle = CFG.ground; g.fillRect(0, H * 0.94, W, H * 0.06);
     g.fillStyle = CFG.line; g.fillRect(0, H * 0.94, W, 2);
-    return 1;
   },
   garden: function () {   // 庭（草の地に ちらばる 絵文字の花。盤の升目は 型 snake が描く。#152 の返事）
     g.fillStyle = CFG.ground; g.fillRect(0, 0, W, H);
     g.fillStyle = "#000"; g.globalAlpha = 0.55; g.font = (unit() * 1.3) + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
     for (var i = 0; i < 12; i++) g.fillText(CFG.side, scR(i + 5) * W, scR(i + 25) * H);
     g.globalAlpha = 1;
-    return 1;
   },
   court: function () {   // コート（暗い地・まん中の点線・ふちの線。#152 の返事）
     g.fillStyle = CFG.ground; g.fillRect(0, 0, W, H);
@@ -380,25 +375,21 @@ const SCENE_FNS = {   // 場面の名前 → 描き方（THEMES の scene で選
     g.fillStyle = CFG.road;
     for (i = 0; i < n; i++) g.fillRect(i * w + w * 0.25, H * 0.5, w * 0.5, 4);
     g.strokeStyle = CFG.road; g.lineWidth = 3; g.strokeRect(1.5, 1.5, W - 3, H - 3);
-    return 1;
   }
 };
   /* eslint-enable no-unused-vars, no-undef */
 
   // PAGE の続き（場面の部品のあと）
-  const PAGE_TAIL = String.raw`function drawWorld(scroll) {   // 空と、このジャンルの場面（scene。#121）。地平線のもや
-  var hy = H * HOR, sky = g.createLinearGradient(0, 0, 0, hy);
+  const PAGE_TAIL = String.raw`function drawWorld(scroll) {   // 空と、このジャンルの場面（scene。#121。#199 から 平ら）
+  var sky = g.createLinearGradient(0, 0, 0, H * HOR);
   sky.addColorStop(0, CFG.sky[0]); sky.addColorStop(1, CFG.sky[1]);
-  g.fillStyle = sky; g.fillRect(0, 0, W, hy + 1);
-  if (scene(scroll || 0)) return;
-  var fog = g.createLinearGradient(0, hy - H * 0.02, 0, hy + H * 0.1);   // 地平線のもや（遠くがかすむ）
-  fog.addColorStop(0, CFG.sky[1]); fog.addColorStop(1, "rgba(0,0,0,0)");
-  g.globalAlpha = 0.6; g.fillStyle = fog; g.fillRect(0, hy - H * 0.02, W, H * 0.12); g.globalAlpha = 1;
+  g.fillStyle = sky; g.fillRect(0, 0, W, H);
+  scene(scroll || 0);
 }
 
 // 手ごたえ（どの型も使う）: 当たったら画面が揺れて一瞬止まり、赤く光って粒が飛ぶ。取ったら粒と「+1」が浮かぶ
 var fx = [], pops = [], shakeT = 0, shakeA = 0, stopT = 0, flashT = 0, flashC = "#fff";
-function burst(x, y, z, color, n) {   // 3D の場所から、画面の上で粒を飛ばす
+function burst(x, y, z, color, n) {   // proj の場所から、画面の上で粒を飛ばす
   var p = proj(x, y, z), u = unit() * p.k * 1.4;
   for (var i = 0; i < n; i++) {
     var a = Math.random() * 6.3, v = (0.5 + Math.random()) * u * 9;
@@ -411,9 +402,9 @@ function flashOn(c, t) { flashC = c; flashT = t; }
 function gotIt(x, y, z, label) { burst(x, y, z, CFG.spark || "#ffe27a", 10); pop(label || "+1", x, y, z); sfx("good"); }
 function ouch(x, y, z) { burst(x, y, z, "#ff6b5e", 14); quake(unit() * 0.9, 0.35); flashOn("rgba(255,40,40,0.35)", 0.25); stopT = 0.08; sfx("bad"); }
 function chime(n) { tone(520 * Math.pow(2, Math.min(n, 12) / 12), 0.09, "square", 0.16); }   // コンボが続くほど高い音（#113）
-function ring(x, z, color, r) {   // 地面の輪（危ない物が来る知らせ・守りの印。#113）。r は列の幅を 1 とした半径
+function ring(x, z, color, r) {   // 絵のうしろの まるい印（危ない物が来る知らせ・守りの印。#113）。r は列の幅を 1 とした半径
   var p = proj(x, 0, z), s = (r || 0.5) * Math.min(W * 0.3, H * 0.34) * p.k;
-  g.fillStyle = color; g.beginPath(); g.ellipse(p.x, p.y, s, s * 0.3, 0, 0, 6.3); g.fill();
+  g.fillStyle = color; g.beginPath(); g.arc(p.x, p.y - unit() * p.k * 1.6, s, 0, 6.3); g.fill();
 }
 function showCombo(n) { if (state === "play" && n >= 3) text(n + " コンボ", W - 12, 24 + unit() * 2, unit() * (1 + Math.min(n, 20) * 0.02), "#ffe27a", "right"); }
 function stepFx(dt) {
@@ -673,8 +664,8 @@ var game = {
     if (state === "play") {   // 速さの線（速くなるほど濃い）
       g.strokeStyle = "#fff"; g.lineWidth = 2; g.globalAlpha = Math.min(0.35, (sp - 1) * 0.5);
       for (i = 0; i < 10; i++) {
-        var a = i * 0.63 + 0.3, f = (T * 2.2 + i * 0.37) % 1, cx = W / 2, cy = H * HOR, r0 = Math.max(W, H) * (0.2 + f * 0.8);
-        g.beginPath(); g.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0 * 0.6); g.lineTo(cx + Math.cos(a) * (r0 + u * 4), cy + Math.sin(a) * (r0 + u * 4) * 0.6); g.stroke();
+        var lx = W * (i + 0.5) / 10, ly = H * ((T * 2.2 + i * 0.37) % 1);
+        g.beginPath(); g.moveTo(lx, ly); g.lineTo(lx, ly + u * 4); g.stroke();
       }
       g.globalAlpha = 1;
     }
@@ -916,12 +907,12 @@ var game = {
     for (i = 0; i < 3; i++) {   // 手前の輪（ここに重なったらタップ）。重なりそうな物があれば太く
       var p = proj(LX[i], 0, HZ), r = Math.min(W, H) * 0.09 * (1 + 0.08 * beatK), near = false;
       for (j = 0; j < notes.length; j++) if (notes[j].lane === i && Math.abs(notes[j].z - HZ) < CFG.window) near = true;
-      g.beginPath(); g.ellipse(p.x, p.y, r, r * 0.36, 0, 0, 6.3);
+      g.beginPath(); g.arc(p.x, p.y - u * 0.9, r, 0, 6.3);
       if (flash[i] > 0) { g.fillStyle = CFG.ring; g.globalAlpha = 0.7; g.fill(); g.globalAlpha = 1; }
       g.lineWidth = near ? 7 : 4; g.strokeStyle = CFG.ring; g.stroke();
     }
     var items = notes.map(function (n) { return { ch: n.ch, x: LX[n.lane], y: 0, z: n.z, size: 85 }; });
-    items.push({ ch: CFG.hero, x: 0, y: fever() ? Math.abs(Math.sin(T * 10)) * 0.15 : 0, z: -0.1, size: 80 });
+    items.push({ ch: CFG.hero, x: 0, y: fever() ? Math.abs(Math.sin(T * 10)) * 0.15 : 0, z: -0.9, size: 70 });
     drawAll(items);
     if (state === "play") {
       text("めあて " + CFG.need + "　ミス " + miss, 12, 24 + u * 1.6, u * 0.9, "#fff", "left");
@@ -1170,7 +1161,6 @@ function think(dt) {   // あいての考え: 近づく・守る・❗ を出し
 }
 function drawFighter(f, a) {
   var cs = CS(), y = GY() - f.y, on = f.atk && f.atk.t >= f.atk.m.pre && f.atk.t <= f.atk.m.pre + f.atk.m.act, lean = on ? f.face * cs * 0.18 : 0;
-  g.fillStyle = "rgba(0,0,0,0.3)"; g.beginPath(); g.ellipse(f.x, GY(), cs * 0.35 * Math.max(0.4, 1 - f.y / (H * 0.4)), cs * 0.08, 0, 0, 6.3); g.fill();
   g.globalAlpha = a * (f.flash > 0 && Math.floor(f.flash * 40) % 2 ? 0.4 : 1);
   g.save(); g.translate(f.x + lean, y); g.scale(-f.face, 1);   // 絵文字を あいての向きに かえす
   g.font = cs + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "alphabetic"; g.fillStyle = "#000"; g.fillText(f.ch, 0, 0);
@@ -1382,9 +1372,8 @@ var game = {
       }
       text(towers[i] >= 3 ? "MAX" : (towers[i] ? "Lv" + towers[i] + "→" : "＋") + costOf(i) + "💰", p.x, p.y + L.s * 0.09, u * 0.6, towers[i] >= 3 || gold >= costOf(i) ? "#ffffff" : "#bbbbbb");
     }
-    for (i = 0; i < foes.length; i++) {   // 敵（足もとに影。けずれたら のこりの力を棒で）
+    for (i = 0; i < foes.length; i++) {   // 敵（けずれたら のこりの力を棒で）
       f = foes[i]; s = L.s * KIND[f.kind].size;
-      g.fillStyle = "rgba(0,0,0,0.25)"; g.beginPath(); g.ellipse(f.x, f.y + s * 0.4, s * 0.4, s * 0.14, 0, 0, 6.3); g.fill();
       g.fillStyle = "#000"; g.font = s + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(f.ch, f.x, f.y - (f.hitT > 0 ? s * 0.1 : 0));
       if (f.hp < f.max) bar(f.x - s / 2, f.y - s * 0.75, s, Math.max(3, s * 0.08), f.hp / f.max, "#ff6b5e");
     }
@@ -1454,7 +1443,7 @@ var game = {
         else { phase = "choose"; heroX = 0; heroZ = 0; makeFork(); }
       }
     } else if (phase === "gate") {
-      gateT -= dt; dist += dt * 2; heroZ += dt * 2;
+      gateT -= dt; dist += dt * 2; heroZ += dt * 1.2; heroX -= heroX * Math.min(1, dt * 3);   // 道が また集まる所の 遺跡へ
       if (gateT <= 0) finish(true, "（分かれ道 " + forks + "・コンボ最高 " + best + "）");
     }
   },
@@ -1462,7 +1451,7 @@ var game = {
   draw: function () {
     drawWorld(dist / 0.8);
     var u = unit(), items = [], i;
-    if (keys >= CFG.need) items.push({ ch: CFG.gate, x: 0, y: 0, z: 5.5, size: 320 });
+    if (keys >= CFG.need) items.push({ ch: CFG.gate, x: 0, y: 0, z: 4.2, size: 220 });
     for (i = 0; i < 3; i++) {
       var p = paths[i];
       if (!p) continue;
@@ -1536,7 +1525,7 @@ var game = {
   },
   timeUp: function () { finish(false, "夜が明けた…（あと " + Math.max(0, CFG.goal - steps) + " 歩）"); },
   draw: function () {
-    drawWorld(dist);
+    drawWorld(dist / 0.8);
     var u = unit(), items = [], i, bz = look === "watch" ? 5 : 6.5;
     if (look === "warn") { g.fillStyle = "rgba(255,0,0," + (0.06 + 0.08 * Math.abs(Math.sin(T * 9))) + ")"; g.fillRect(0, 0, W, H); }
     items.push({ ch: CFG.boss, x: 0, y: 0.2 + Math.sin(T * 2) * 0.05, z: bz, size: look === "watch" ? 260 : 190 });
@@ -1669,6 +1658,7 @@ var game = {
 // 糸（❤）が 切れるたびに 1 つ減る。時間までに CFG.need 点で 勝ち
 var mode = "cast", lineAt = 1, waitT = 0, biteT = 0, prog = 0, tense = 0, runT = 0, runIn = 0, fish = null, lives = 0, combo = 0, best = 0, msg = "", msgT = 0, caught = 0;
 function say(s) { msg = s; msgT = 1.4; }
+function deep(i) { return 2.5 + i * 1.2; }   // 列ごとの深さ（右ほど深い。場面 sea の 砂の底に合わせる）
 function reset(s) { mode = "cast"; fish = null; prog = 0; tense = 0; runT = 0; if (s) say(s); }
 function hook() {   // どの魚が来るか（深いほど 重く 点が高い）
   var lo = lineAt === 2 ? 1 : 0, hi = lineAt === 0 ? 1 : lineAt === 1 ? 2 : 3, rare = Math.random() < (lineAt === 2 ? 0.12 : lineAt === 1 ? 0.04 : 0);
@@ -1685,7 +1675,7 @@ function landFish() {
 var game = {
   start: function () { lives = CFG.lives; combo = 0; best = 0; caught = 0; msgT = 0; reset(""); },
   press: function (i) {
-    if (mode === "cast") { lineAt = i; mode = "wait"; waitT = 0.8 + Math.random() * CFG.waitSec; hook(); tone(500, 0.15, "triangle", 0.15, 250); burst(LX[i], 0, 4, "#ffffff", 8); return; }
+    if (mode === "cast") { lineAt = i; mode = "wait"; waitT = 0.8 + Math.random() * CFG.waitSec; hook(); tone(500, 0.15, "triangle", 0.15, 250); burst(LX[i], 0, 0, "#ffffff", 8); return; }
     if (mode === "wait") { combo = 0; reset("早すぎて 逃げられた…"); sfx("tap"); return; }
     if (mode === "bite") { mode = "reel"; prog = 0.3; tense = 0.3; runIn = 1 + Math.random() * 1.5; runT = 0; say("かかった！ タップで 巻く"); quake(unit() * 0.3, 0.15); sfx("good"); return; }
     prog += CFG.reel / fish.w; tense += CFG.pull * (runT > 0 ? 2 : 1); tone(300 + prog * 400, 0.04, "square", 0.08);
@@ -1711,15 +1701,15 @@ var game = {
   timeUp: function () { finish(score >= CFG.need, "（めあて " + CFG.need + "・" + caught + " ひき）"); },
   draw: function () {
     drawWorld(dist / 0.8);
-    var u = unit(), lz = 4, items = [{ ch: CFG.hero, x: 0, y: 0, z: HZ - 0.3, size: 110 }];
+    var u = unit(), lz = deep(lineAt), items = [{ ch: CFG.hero, x: 0, y: 0, z: HZ - 0.3, size: 110 }];
     if (mode !== "cast" && fish) {
-      var bob = mode === "bite" ? Math.abs(Math.sin(T * 20)) * 0.15 : Math.sin(T * 3) * 0.03, fz = lz - (mode === "reel" ? prog * 2.5 : 0), tt = Math.min(1, tense);
+      var bob = mode === "bite" ? Math.abs(Math.sin(T * 20)) * 0.15 : Math.sin(T * 3) * 0.03, fz = lz * (mode === "reel" ? 1 - prog * 0.75 : 1), tt = Math.min(1, tense);
       var p0 = proj(0.3, 1.2, HZ - 0.3), p1 = proj(LX[lineAt], bob, fz);
       g.strokeStyle = mode === "reel" ? "rgb(255," + Math.floor(255 * (1 - tt)) + "," + Math.floor(255 * (1 - tt)) + ")" : "rgba(255,255,255,0.8)"; g.lineWidth = 2;
       g.beginPath(); g.moveTo(p0.x, p0.y); g.lineTo(p1.x, p1.y); g.stroke();
       items.push({ ch: mode === "reel" ? fish.ch : CFG.float, x: LX[lineAt] + (mode === "reel" && runT > 0 ? Math.sin(T * 30) * 0.08 : 0), y: bob, z: fz, size: mode === "reel" ? 80 + fish.w * 20 : 45 });
       if (mode === "wait") { g.globalAlpha = 0.35; sprite(fish.ch, LX[lineAt] + Math.sin(T * 2) * 0.4, 0, lz + 0.6 + Math.cos(T * 2) * 0.3, 60); g.globalAlpha = 1; }   // 寄ってくる 魚の影
-    } else for (var i = 0; i < 3; i++) ring(LX[i], lz, "rgba(255,255,255," + (0.15 + 0.1 * Math.sin(T * 3 + i)) + ")", 0.45);   // 投げられる所
+    } else for (var i = 0; i < 3; i++) ring(LX[i], deep(i), "rgba(255,255,255," + (0.15 + 0.1 * Math.sin(T * 3 + i)) + ")", 0.45);   // 投げられる所
     drawAll(items);
     if (state === "play") {
       text(hearts(lives), 12, 24 + u * 1.6, u, "#ff8a8a", "left");
@@ -1830,7 +1820,7 @@ function newFoe() { level++; foeMax = CFG.foeHp + (level - 1) * CFG.foeUp + (isB
 function say(s) { msg = s; msgT = 1; }
 function hurtFoe(d, label, big) {
   foeHp -= d; wob = 0.25;
-  pop("-" + d, 0, 1.3, 1.8, big ? "#ffe27a" : "#ffffff"); burst(0, 0.8, 1.8, big ? "#ffe27a" : "#ffffff", big ? 24 : 8);
+  pop("-" + d, 0.75, 3, 0, big ? "#ffe27a" : "#ffffff"); burst(0.6, 1.2, 0, big ? "#ffe27a" : "#ffffff", big ? 24 : 8);
   quake(unit() * (big ? 1 : 0.3), big ? 0.3 : 0.1); stopT = big ? 0.12 : 0.04;
   if (label) say(label);
   if (foeHp <= 0) {
@@ -1870,10 +1860,10 @@ var game = {
     } else if (fst === "wind") {
       lunge = 0.3;
       var d = CFG.foeDmg + Math.floor((level - 1) / 2) + (isBoss() ? 2 : 0);
-      if (kind === "hit" && guardT > 0) { meter = Math.min(1, meter + CFG.gain); say("ガード！"); burst(0, 0.6, 0.9, "#9be7ff", 8); tone(900, 0.05, "square", 0.12); }
+      if (kind === "hit" && guardT > 0) { meter = Math.min(1, meter + CFG.gain); say("ガード！"); burst(-0.3, 1.2, 0, "#9be7ff", 8); tone(900, 0.05, "square", 0.12); }
       else {
         if (kind === "grab" && guardT > 0) d += 1;   // つかみは ガードを こえる
-        myHp -= d; hits = 0; ouch(0, 0.5, 0.9); say((kind === "grab" ? "つかまれた！ -" : "くらった！ -") + d);
+        myHp -= d; hits = 0; ouch(-0.75, 1.2, 0); say((kind === "grab" ? "つかまれた！ -" : "くらった！ -") + d);
         if (myHp <= 0) { finish(false, "（たおした " + score + " / " + CFG.need + "）"); return; }
       }
       fst = "idle"; fT = (0.6 + Math.random() * 0.8) / speed();
@@ -1883,14 +1873,15 @@ var game = {
   draw: function () {
     drawWorld(0);
     var u = unit(), ch = isBoss() && CFG.boss ? CFG.boss : CFG.foes[(level - 1) % CFG.foes.length], big = isBoss() ? 480 : 380, i;
-    var fz = 2 - (lunge > 0 ? Math.sin(lunge / 0.3 * 3.14) * 0.9 : 0) - (fst === "wind" ? 0.15 : 0), fs = dieT > 0 ? big * dieT / 0.8 : big;
-    if (fs > 5) sprite(ch, wob > 0 ? Math.sin(T * 60) * 0.12 : 0, 0.05 + Math.sin(T * 4) * 0.04, fz, fs);
+    // 横から見た 2 人（#199）: 自分は左・あいては右。こうげきのときは 横へ ふみこむ
+    var fx0 = 0.75 - (lunge > 0 ? Math.sin(lunge / 0.3 * 3.14) * 0.7 : 0) + (fst === "wind" ? 0.1 : 0), fs = dieT > 0 ? big * dieT / 0.8 : big;
+    if (fs > 5) sprite(ch, fx0 + (wob > 0 ? Math.sin(T * 60) * 0.08 : 0), 0.05 + Math.sin(T * 4) * 0.04, 0, fs);
     if (dieT <= 0 && (fst === "wind" || fst === "block")) {   // あいての かまえ（先に見せる）
-      var icon = fst === "block" ? "🛡️" : kind === "grab" ? "✋" : "👊", pp = proj(0.8, 1.6, fz);
+      var icon = fst === "block" ? "🛡️" : kind === "grab" ? "✋" : "👊", pp = proj(0.75, isBoss() ? 4.2 : 3.4, 0);
       g.font = (u * (2 + Math.abs(Math.sin(T * 12)) * 0.6)) + "px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#000"; g.fillText(icon, pp.x, pp.y);
     }
-    sprite(CFG.hero, -1.1, 0, 0.2, 200);
-    if (guardT > 0) sprite("🛡️", -0.7, 0.3, 0.1, 140);
+    sprite(CFG.hero, -0.75 + (punchT > 0 ? 0.35 : 0), 0, 0, 340);
+    if (guardT > 0) sprite("🛡️", -0.3, 0.5, 0, 170);
     bar(W * 0.25, H * 0.12, W * 0.5, u * 0.6, foeHp / foeMax, "#ff6b5e");
     text((isBoss() ? "ボス　" : "") + "あいて " + level + " / " + CFG.need, W / 2, H * 0.12 - u * 0.9, u * 0.8, "#fff");
     var tell = dieT > 0 ? "" : fst === "wind" ? (kind === "grab" ? "✋ つかみ → パンチで 止める" : "👊 こうげき → ガード") : fst === "block" ? "🛡 守り → 必殺で こわす" : "";
@@ -2755,7 +2746,7 @@ var game = {
     run: { speed: 6.5, speedUp: 0.7, spawnEvery: 0.75, lives: 3, coinRate: 0.35, lowRate: 0.45, jump: 4.2, gravity: 12, spark: "#ffe27a" },
     dodge: { goodRate: 0.35, speed: 6, speedUp: 0.6, spawnEvery: 0.7, lives: 3, fall: 0, shieldSec: 3, spark: "#ffe27a" },
     shoot: { speed: 2.6, speedUp: 0.6, spawnEvery: 0.9, fireEvery: 0.35, shotSpeed: 16, lives: 3, scroll: 2, toughRate: 0.25, bossHp: 12, tripleSec: 5, spark: "#ffe27a" },
-    timing: { speed: 6, every: 1, window: 1.1, need: 50, scroll: 3, fever: 10, double: 0.2 },
+    timing: { speed: 6, every: 1, window: 1.1, need: 50, scroll: 6, fever: 10, double: 0.2 },
     duel: { myHp: 24, foeHp: 8, foeUp: 3, foeMin: 1, foeMax: 4, need: 3, button: "#3b4a8a", strongRate: 0.3, critZone: 0.22, needleSpeed: 2.6, bossHp: 8, spark: "#ffe27a" },
     memory: { lives: 3, startLen: 2, showSec: 0.6, need: 5, glow: "#fff3a0", stepSec: 3, twist: 3 },
     // #186: speed・shotSpeed は 1 秒に進む長さ、range は 塔の届く輪の半径（どれも 地図の幅に対する割合）
@@ -2896,7 +2887,8 @@ var game = {
   /** 場面の描き方（var scene）と、それが使う部品の関数だけを並べた JS（#121）。部品が部品を使う分もたどる。知らない名前は road。 */
   function sceneCode(name) {
     const fn = Object.prototype.hasOwnProperty.call(SCENE_FNS, name) ? SCENE_FNS[name] : SCENE_FNS.road;
-    const main = "var scene = " + String(fn) + ";";
+    const view = Object.prototype.hasOwnProperty.call(SCENE_VIEW, name) ? SCENE_VIEW[name] : FLAT;   // 物の置き方（#199）
+    const main = "var VIEW = " + JSON.stringify(view) + ";\nvar scene = " + String(fn) + ";";
     const used = new Set();
     for (let grew = true; grew;) {
       grew = false;
