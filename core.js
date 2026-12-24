@@ -4,8 +4,11 @@
 (function (root) {
   "use strict";
 
+  // モデルの系統と版（claude_models.js）。画面では系統を選び、送る時にいちばん新しい版にする
+  const M = typeof module !== "undefined" && module.exports ? require("./claude_models.js") : root.CL_CLAUDE;
+
   // アプリのバージョン（#44 の返事）。sw.js の VERSION と同じ文字にする（テストで確かめる）。中身を変えたら両方を上げる。
-  const APP_VERSION = "crypto_lab_game-v64";
+  const APP_VERSION = "crypto_lab_game-v65";
   /** sw.js の中身から VERSION を読む。読めなければ null。 */
   function parseSwVersion(text) {
     const m = /const VERSION = "([^"]+)"/.exec(String(text || ""));
@@ -28,24 +31,26 @@
   // 返事が出力の上限（MAX_TOKENS）で切れたら、続きを頼んでつなぐ回数（#49）。最初の 1 回と合わせて最大 3 回送る。
   const MAX_CONTINUE = 2;
   const CONTINUE_PROMPT = "返事が出力の上限で途中で切れました。前置きや説明、コードの囲みの書き出し（```html）を付けず、切れた文字のすぐ続きから書いてください。前に書いた所は繰り返さないでください。HTML を書き終えたら ``` で閉じてください。";
-  const DEFAULT_MODEL = "claude-sonnet-5-5";
-  // せどり帳の「AI で読み取る」と同じ並び（2026-12-01 の名前）。ほかは設定の「その他」で書く。
+  const DEFAULT_MODEL = M.DEFAULT_LINE;
+  // 選ぶのは系統。ほかは設定の「その他」で書く。
   const MODELS = [
-    ["claude-sonnet-5-5", "Sonnet 5.5（既定。出来と値段のつり合い）"],
-    ["claude-haiku-5-5", "Haiku 5.5（安くて速い。大きな作り変えは苦手）"],
-    ["claude-opus-5-5", "Opus 5.5（出来を重く見る。高い）"],
-    ["claude-fable-5-2", "Fable 5.2（いちばん高性能。いちばん高い）"]
+    ["sonnet", "Sonnet（既定。出来と値段のつり合い）"],
+    ["haiku", "Haiku（安くて速い。大きな作り変えは苦手）"],
+    ["opus", "Opus（出来を重く見る。高い）"],
+    ["fable", "Fable（いちばん高性能。いちばん高い）"]
   ];
   // ゲーム変更で選ぶ 3 人（Issue #44）。Claude の 3 つのモデルを人にした、この app だけのキャラ。ほかのモデルは「ほかのモデル」で選ぶ。
   const CREW = [
-    { id: "claude-haiku-5-5", name: "ハイク", role: "すばやい見習い", tip: "安くて速い。小さな直し向き" },
-    { id: "claude-sonnet-5-5", name: "ソネット", role: "頼れる職人", tip: "出来と値段のつり合い（既定）" },
-    { id: "claude-opus-5-5", name: "オーパス", role: "物知りの博士", tip: "大きな作り変えも丁寧。高い" }
+    { id: "haiku", name: "ハイク", role: "すばやい見習い", tip: "安くて速い。小さな直し向き" },
+    { id: "sonnet", name: "ソネット", role: "頼れる職人", tip: "出来と値段のつり合い（既定）" },
+    { id: "opus", name: "オーパス", role: "物知りの博士", tip: "大きな作り変えも丁寧。高い" }
   ];
+  /** そのモデル（系統か版の名前）を受け持つ 1 人。3 人の系統でなければ undefined */
+  function crewOf(id) { const line = M.lineOf(id); return CREW.find((x) => x.id === line); }
   /** モデルの名前を、人に見せる呼び名にする（3 人のどれかならその名前も添える） */
   function modelLabel(id) {
-    const c = CREW.find((x) => x.id === id);
-    return c ? c.name + "（" + id + "）" : String(id || "モデル不明");
+    const c = crewOf(id);
+    return c ? (M.isLine(id) ? c.name : c.name + "（" + id + "）") : String(id || "モデル不明");
   }
 
   // 音が鳴り始めるための書き方（#122）: AI が全部書くゲームでも、スマホで音が出るようにする
@@ -728,24 +733,13 @@
   // ---- 使った金額の概算と予算の上限（Issue #45） ----
   // Anthropic に使用料を問い合わせる口は、ふつうの API キーでは使えない（管理者のキーが要る）。
   // そこで、返事に付く使ったトークン数（usage）× 下の値段で、この端末で数える。本当の請求とは少しずれうる（概算）。
-  // 値段は 100 万トークンあたりのドル（2026-12-03 の公式の料金表）。[入力, 出力]。
-  const PRICES = {
-    "claude-haiku-5-5": [0.10, 0.50],
-    "claude-sonnet-5-5": [2, 10],
-    "claude-opus-5-5": [4, 20],
-    "claude-fable-5-2": [8, 40]
-  };
-  const HAIKU_LONG = { over: 100000, price: [0.50, 2.50] };   // Haiku 5.5 は入力が 10 万トークンを超えると高くなる
-  const PRICE_UNKNOWN = [8, 40];                               // 表に無いモデルは、いちばん高い値段で数える（少なく見積もらない）
+  // 値段は系統ごと（claude_models.js）。
+  const PRICES = M.PRICES;   // 系統ごとの値段（claude_models.js）
   const DEFAULT_BUDGET = 50;
 
   function validBudget(n) { return typeof n === "number" && isFinite(n) && n >= 1 && n <= 10000; }
 
-  /** モデルの値段 [入力, 出力]（100 万トークンあたりのドル）。inTokens は Haiku の長い入力の値段に使う。 */
-  function priceOf(model, inTokens) {
-    if (model === "claude-haiku-5-5" && inTokens > HAIKU_LONG.over) return HAIKU_LONG.price;
-    return PRICES[model] || PRICE_UNKNOWN;
-  }
+  const priceOf = M.priceOf;
 
   /** 返事の usage から、その 1 回のドル。キャッシュに書いた分は入力の 1.25 倍、読んだ分は 0.1 倍で数える。 */
   function costOf(model, usage) {
@@ -799,7 +793,7 @@
     SAMPLE_MAX_TOKENS, SYSTEM_SAMPLE, sampleInstruction, sampleMessage, applyEdits,
     TRIAL_MS, TRIAL_MAX_ERRORS, trialErrors, fixInstruction,
     SEARCH_MAX_USES, SEARCH_USD, WEB_SEARCH_TOOL, MAX_PAUSE, SEARCH_NOTE, searchOn, scratchOn, searchSystem, searchMaxCost, pauseMessages,
-    modelLabel, validModel, validKey, userMessage, buildRequest, readText, splitReply, makeVersion, nextN, versionLabel, originLabel,
+    modelLabel, crewOf, validModel, validKey, userMessage, buildRequest, readText, splitReply, makeVersion, nextN, versionLabel, originLabel,
     EXPORT_MARK, exportHtml, exportFileName, htmlTitle, importCheck,
     P2P_HOST, P2P_KEY, P2P_PREFIX, P2P_ICE, P2P_CODE_CHARS, P2P_CODE_LEN, P2P_CHUNK, P2P_WAIT_MS,
     p2pCode, p2pNormCode, p2pPeerId, p2pSocketUrl, p2pPackets, p2pTake,

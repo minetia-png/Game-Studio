@@ -4,6 +4,7 @@
 "use strict";
 (function () {
   const C = window.CL_GAME;
+  const CM = window.CL_CLAUDE;   // モデルの系統と版（claude_models.js）
   const Q = window.CL_QUIZ;   // 10 問テスト（Issue #41）
   const BASE = window.CL_GAME_BASE;
   const S = window.CL_GAME_SAMPLES || null;   // ジャンルごとのサンプルのゲーム（#90）。読み込めていなければ、前と同じく AI に全部書いてもらう
@@ -70,7 +71,7 @@
   }
 
   // ---- 状態 ----
-  const DEFAULT_SETTINGS = { apiKey: "", model: C.DEFAULT_MODEL, limit: C.DEFAULT_LIMIT, lockMin: C.DEFAULT_LOCK_MIN, budget: C.DEFAULT_BUDGET, webSearch: false, genreScratch: false };
+  const DEFAULT_SETTINGS = { apiKey: "", model: C.DEFAULT_MODEL, modelV: CM.MODEL_V, limit: C.DEFAULT_LIMIT, lockMin: C.DEFAULT_LOCK_MIN, budget: C.DEFAULT_BUDGET, webSearch: false, genreScratch: false };
   let settings = { ...DEFAULT_SETTINGS };
   let versions = [];
   let currentN = 0;
@@ -89,7 +90,8 @@
     const s = await kvGet("settings");
     settings = {
       apiKey: (s && s.apiKey) || "",
-      model: (s && C.validModel(s.model) && s.model) || C.DEFAULT_MODEL,
+      model: CM.loadModel(s),
+      modelV: CM.MODEL_V,
       // 回数・ロックの長さ・予算の上限は、設定から外して決まった値にした（#45 の返事。前に保存した値は使わない）
       limit: C.DEFAULT_LIMIT,
       lockMin: C.DEFAULT_LOCK_MIN,
@@ -330,7 +332,7 @@
     for (const [id, label] of C.MODELS.concat([["__other", "その他（名前を書く）"]])) {
       const o = document.createElement("option");
       o.value = id;
-      o.textContent = id === "__other" ? label : label + " — " + id;
+      o.textContent = id === "__other" ? label : label + " — " + CM.known(id);
       sel.appendChild(o);
     }
     const known = C.MODELS.some((m) => m[0] === settings.model);
@@ -494,8 +496,11 @@
     }
   }
 
+  // runModel: 1 つの作品を作る間に使う版。続き・頼み直し・直しも同じ版に送る（前の返事の考えは、同じモデルにしか返せない）
+  let runModel = "";
   async function callAi(user, opt) {
-    const r = C.buildRequest(settings, user, opt);
+    const model = await CM.resolve((opt && opt.model) || runModel || settings.model, settings.apiKey);
+    const r = C.buildRequest(settings, user, { ...(opt || {}), model });
     for (let tries = 0; ; tries++) {
       // ほかのアプリへ切り替えると、スマホは裏に回ったページの通信を切ることがある（iPhone では「Load failed」。#74）。
       // 待っている間に画面が隠れたかを覚えておき、隠れた間に切れたときだけ、戻ってきてから同じ頼みを送り直す。
@@ -683,7 +688,7 @@
     $("status").textContent = "🚀…";
     try {
       const from = current();
-      const model = settings.model;
+      const model = runModel = await CM.resolve(settings.model, settings.apiKey);
       // サンプルから（#90）: 返ってきた書き換えの組をサンプルに当てはめる。返事が途中で切れても、そこまでの組を使う。
       // 1 つも当たらなければ、サンプルのまま作品にする（遊べる物は必ず残る）
       const onStep = (i) => {
@@ -733,6 +738,7 @@
     } finally {
       clearInterval(tick);
       busy = false;
+      runModel = "";
       genreAsk = false;
       $("send").disabled = false;
     }
@@ -747,7 +753,7 @@
   }
   // 3 人なら呼び名だけ、ほかはモデルの名前（#47）
   function shortModel(id) {
-    const c = C.CREW.find((x) => x.id === id);
+    const c = C.crewOf(id);
     return c ? c.name : String(id || "?");
   }
   // 見出しの字のかわりに絵を左に置いた 1 行（名前は title と aria-label。#47）
@@ -2369,7 +2375,7 @@
   // 配ったサイトの sw.js を取り置きを通さずに読み（?fresh は Service Worker も素通しする）、その VERSION と、今動いている core.js の APP_VERSION を比べる。
   // 読むのはこのページと同じ住所のファイルだけ。外へは何も送らない。
   // 新しければ、ページのファイルを取り直し、Service Worker を新しくしてから開き直す。
-  const PAGE_FILES = ["./", "index.html", "core.js", "quiz.js", "base_game.js", "samples.js", "app.js", "style.css", "manifest.webmanifest", "icon.svg"];
+  const PAGE_FILES = ["./", "index.html", "claude_models.js", "core.js", "quiz.js", "base_game.js", "samples.js", "app.js", "style.css", "manifest.webmanifest", "icon.svg"];
   let checkingVer = false;
   async function checkVersion() {
     if (checkingVer) return;
