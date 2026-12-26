@@ -1718,11 +1718,12 @@
     const key = it.o + ":" + it.w;
     if (P.recv.has(key)) return;
     if (P.errs) P.errs.delete(key);
-    P.recv.set(key, { st: null, pct: 0, it });
+    const r = { st: null, pct: 0, it };
+    P.recv.set(key, r);
     plazaRender();
     toHub({ k: "get", owner: it.o, w: it.w });
-    // 60 秒たっても届き終わらなければ、やめる
-    P.timers.push(setTimeout(() => { if (plaza === P && P.recv.has(key)) plazaRecvFail(P, key, "届きませんでした（作った人が広場を出たかもしれません）"); }, 60000));
+    // 60 秒たっても届き終わらなければ、やめる（失敗のあとに頼み直した分は、前の時計では止めない。#201）
+    P.timers.push(setTimeout(() => { if (plaza === P && P.recv.get(key) === r) plazaRecvFail(P, key, "届きませんでした（作った人が広場を出たかもしれません）"); }, 60000));
   }
   async function plazaGot(P, key, r) {
     try {
